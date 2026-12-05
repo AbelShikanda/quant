@@ -15,6 +15,7 @@ data/processed/
 data/sqlite/
 data/parquet/
 data/feedback/
+data/dashboard/
 reports/
 logs/
 *.sqlite

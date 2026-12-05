@@ -508,6 +508,7 @@ def _cmd_agent(args: argparse.Namespace) -> int:
             stop_file=args.stop_file,
             max_iterations=args.max_iterations,
             auto_execute=bool(args.auto_execute),
+            auto_refresh=not bool(getattr(args, "no_auto_refresh", False)),
         )
     except Exception as exc:  # noqa: BLE001 - CLI must report, not crash
         print(f"agent failed: {type(exc).__name__}: {exc}", file=sys.stderr)
@@ -1159,7 +1160,11 @@ def _cmd_refresh_macro(args: argparse.Namespace) -> int:
     from .manifest import load_manifest
 
     try:
-        result = refresh_macro(manifest_path=args.manifest, macro_dir=args.macro_dir)
+        result = refresh_macro(
+            manifest_path=args.manifest,
+            macro_dir=args.macro_dir,
+            input_ids=list(args.input) if getattr(args, "input", None) else None,
+        )
         manifest = load_manifest(args.manifest)
         limits = stale_limits(manifest)
     except Exception as exc:  # noqa: BLE001 - surface the blocker, don't crash
@@ -1191,9 +1196,10 @@ def _cmd_refresh_macro(args: argparse.Namespace) -> int:
             age_text = f"{age}d old" if age is not None else "unknown age"
             sha = (series.get("sha256") or "")[:12] or "n/a"
             print(
-                f"  {series['series_id']:14s} {series['status']:7s} "
-                f"latest={series.get('latest_date')} ({age_text}) "
-                f"rows={series.get('rows')} changed={series.get('changed')} sha256={sha} {series.get('errors') or ''}"
+                f"  {str(series.get('series_id')):14s} {str(series.get('status')):7s} "
+                f"latest={series.get('latest_date')} known={series.get('knowledge_time_utc')} "
+                f"({age_text}) rows={series.get('rows')} changed={series.get('changed')} "
+                f"sha256={sha} {series.get('errors') or ''}"
             )
         print(f"  enforced stale_after_days (manifest, unchanged): {limits}")
         print("  NOTE: this command never widens staleness limits and never edits the manifest.")
@@ -1538,6 +1544,11 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("--timeout", type=float, default=30.0, help="HTTP timeout in seconds")
     validate.add_argument("--project-root", help="project root for relative file checks")
     validate.add_argument("--strict", action="store_true", help="treat runtime blockers as failures")
+    validate.add_argument(
+        "--no-auto-refresh",
+        action="store_true",
+        help="explicit confirmation that validate never auto-refreshes macro data",
+    )
     validate.add_argument("--json", action="store_true", help="print the full JSON report")
     validate.set_defaults(func=_cmd_validate)
 
@@ -1566,6 +1577,11 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--report", help="write full JSON run report")
     run.add_argument("--dashboard", help="write a read-only HTML dashboard from the run")
     run.add_argument("--show-decisions", type=int, default=10)
+    run.add_argument(
+        "--no-auto-refresh",
+        action="store_true",
+        help="explicit confirmation that run never auto-refreshes macro data",
+    )
     run.add_argument("--json", action="store_true", help="print summary JSON")
     run.set_defaults(func=_cmd_run)
 
@@ -1600,6 +1616,11 @@ def build_parser() -> argparse.ArgumentParser:
     paper.add_argument("--report", help="write full JSON paper report")
     paper.add_argument("--dashboard", help="write a read-only HTML dashboard from the paper run")
     paper.add_argument("--show-decisions", type=int, default=10)
+    paper.add_argument(
+        "--no-auto-refresh",
+        action="store_true",
+        help="explicit confirmation that paper replay never auto-refreshes macro data",
+    )
     paper.add_argument("--json", action="store_true", help="print summary JSON")
     paper.set_defaults(func=_cmd_paper)
 
@@ -1658,6 +1679,11 @@ def build_parser() -> argparse.ArgumentParser:
     wf.add_argument("--report", help="write full JSON walk-forward report")
     wf.add_argument("--dashboard", help="write a read-only HTML dashboard from the run")
     wf.add_argument("--show-folds", action="store_true", help="print one line per fold")
+    wf.add_argument(
+        "--no-auto-refresh",
+        action="store_true",
+        help="explicit confirmation that walkforward never auto-refreshes macro data",
+    )
     wf.add_argument("--json", action="store_true", help="print summary JSON")
     wf.set_defaults(func=_cmd_walkforward)
 
@@ -1801,6 +1827,11 @@ def build_parser() -> argparse.ArgumentParser:
     agent_cmd.add_argument("--interval-seconds", type=float, default=15.0, help="seconds between agent evaluations")
     agent_cmd.add_argument("--expected-login", type=int, required=True, help="required demo account login")
     agent_cmd.add_argument("--auto-execute", action="store_true", help="standing authorization: attempt a guarded order on every ENTER_LONG; demo-only, kill-switch still wins")
+    agent_cmd.add_argument(
+        "--no-auto-refresh",
+        action="store_true",
+        help="disable the startup/03:00/15:00 UTC macro refresh scheduler",
+    )
     agent_cmd.add_argument("--stop-file", help="agent exits when this file exists")
     agent_cmd.add_argument("--max-iterations", type=int, help="stop after N iterations (testing)")
     agent_cmd.set_defaults(func=_cmd_agent)
@@ -1982,6 +2013,14 @@ def build_parser() -> argparse.ArgumentParser:
     refresh_macro_cmd.add_argument("--macro-dir", default="data/raw/macro")
     refresh_macro_cmd.add_argument("--json-output", action="store_true")
     refresh_macro_cmd.add_argument(
+        "--input",
+        action="append",
+        help=(
+            "refresh only this fundamental input (repeatable), e.g. gold_etf_flows; "
+            "omit to refresh every downloadable input"
+        ),
+    )
+    refresh_macro_cmd.add_argument(
         "--ledger",
         default=None,
         help="optional execution ledger; logs refresh_macro as evidence (best-effort, non-fatal)",
@@ -2112,14 +2151,14 @@ def build_parser() -> argparse.ArgumentParser:
     live.add_argument(
         "--broker-utc-offset-minutes",
         type=int,
-        default=120,
-        help="broker server offset from UTC (human-confirmed)",
+        default=None,
+        help="broker server offset from UTC (overrides the saved dashboard setting)",
     )
     live.add_argument(
         "--expected-login",
         type=int,
-        default=106806652,
-        help="required demo account login",
+        default=None,
+        help="required demo account login (overrides the saved dashboard setting)",
     )
     live.add_argument(
         "--interval-seconds",

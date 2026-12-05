@@ -389,7 +389,7 @@ function notifyRow(item) {
     actions += '<a href="' + escapeHtml(item.link) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(item.link_text || 'Open') + '</a>';
   }
   if (item.action === 'refresh') {
-    actions += '<button class="notify-action refresh-btn" data-id="' + escapeHtml(item.id || '') + '" type="button">Refresh data</button>';
+    actions += '<button class="notify-action refresh-btn" data-id="' + escapeHtml(item.id || '') + '" data-input-id="' + escapeHtml(item.input_id || '') + '" type="button">Refresh data</button>';
   } else if (item.action === 'reconfirm') {
     actions += '<button class="notify-action reconfirm-btn" data-id="' + escapeHtml(item.id || '') + '" type="button">Reconfirm</button>';
   }
@@ -435,7 +435,8 @@ function notifyRow(item) {
       var label = target.textContent;
       target.textContent = refresh ? 'Refreshing...' : 'Reconfirming...';
       var endpoint = refresh ? '/api/refresh-macro' : '/api/wgc/reconfirm';
-      postJson(endpoint, {}, function (err, result) {
+      var inputId = target.getAttribute ? (target.getAttribute('data-input-id') || '') : '';
+      postJson(endpoint, inputId ? {input_id: inputId} : {}, function (err, result) {
         if (err) {
           target.disabled = false;
           target.textContent = label;
@@ -962,6 +963,7 @@ function updateState(data) {
   window._prevRenderState = s;
   window._lastState = s;
   renderProfileSpec(s.profile_spec || {});
+  renderAccountSettings(s);
   renderSteps(s);
   renderMission(s);
   renderExecAnatomy(s);
@@ -972,6 +974,17 @@ function updateState(data) {
   renderLiveTrades(s);
   var agent = s.agent || {};
   var running = !!agent.running;
+  var autoToggle = byId('autoExecuteToggle');
+  if (autoToggle) {
+    autoToggle.disabled = running;
+    if (running && typeof agent.auto_execute === 'boolean') {
+      syncAutoExecuteUi(agent.auto_execute);
+    } else if (!running) {
+      syncAutoExecuteUi(autoExecutePreference());
+    } else {
+      syncAutoExecuteUi(autoToggle.checked);
+    }
+  }
   var mt5Status = (s.mt5 && s.mt5.status) || 'unknown';
   var killSwitch = !!(s.risk_state && s.risk_state.kill_switch);
   var drawdown = s.risk_state ? s.risk_state.current_drawdown_pct : null;
@@ -1049,9 +1062,9 @@ function updateState(data) {
   var components = fundamentals.components || [];
   for (var i = 0; i < components.length; i += 1) {
     var c = components[i];
-    comp += '<tr><td>' + escapeHtml(c.input_id) + '</td><td>' + escapeHtml(c.series_id) + '</td><td>' + fmtNum(c.value, 2) + '</td><td>' + fmtNum(c.weight, 2) + '</td><td class="' + (c.stale ? 'stale' : '') + '">' + (c.stale ? 'STALE' : 'ok') + '</td><td>' + escapeHtml(c.note) + '</td></tr>';
+    comp += '<tr><td>' + escapeHtml(c.input_id) + '</td><td>' + escapeHtml(c.series_id) + '</td><td>' + fmtNum(c.value, 2) + '</td><td>' + fmtNum(c.weight, 2) + '</td><td class="' + (c.stale ? 'stale' : '') + '">' + (c.stale ? 'STALE' : 'ok') + '</td><td>' + escapeHtml(c.knowledge_time_utc || 'n/a') + '</td><td>' + escapeHtml(c.source_version || c.source_id || 'n/a') + '</td><td>' + escapeHtml(c.note) + '</td></tr>';
   }
-  byId('fundamentalsTable').innerHTML = '<table><thead><tr><th>Input</th><th>Series</th><th>Value</th><th>Weight</th><th>State</th><th>Note</th></tr></thead><tbody>' + (comp || '<tr><td colspan="6">no components</td></tr>') + '</tbody></table>';
+  byId('fundamentalsTable').innerHTML = '<table><thead><tr><th>Input</th><th>Series</th><th>Value</th><th>Weight</th><th>State</th><th>Knowledge time (UTC)</th><th>Source version</th><th>Note</th></tr></thead><tbody>' + (comp || '<tr><td colspan="8">no components</td></tr>') + '</tbody></table>';
 
   var technicalsHtml = '<table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>';
   technicalsHtml += '<tr><td>score</td><td>' + fmtScore(technicals.score) + '</td></tr>';
@@ -1358,16 +1371,139 @@ function setButtonState(id, label, disabled) {
   if (el) { el.textContent = label; el.disabled = disabled; }
 }
 
+var accountFormDirty = false;
+function setAccountStatus(text, tone) {
+  var el = byId('accountSaveStatus');
+  if (!el) { return; }
+  el.textContent = text;
+  el.className = 'account-save-status ' + (tone || 'muted');
+}
+function renderAccountSettings(s) {
+  var settings = (s && s.account_settings) || {};
+  var loginInput = byId('expectedLoginInput');
+  var offsetInput = byId('brokerOffsetInput');
+  var saveBtn = byId('accountSaveBtn');
+  var running = !!(s && s.agent && s.agent.running);
+  if (loginInput && !accountFormDirty) {
+    loginInput.value = settings.expected_login != null ? settings.expected_login : (s && s.expected_login != null ? s.expected_login : '');
+  }
+  if (offsetInput && !accountFormDirty) {
+    offsetInput.value = settings.broker_utc_offset_minutes != null ? settings.broker_utc_offset_minutes : (s && s.broker_utc_offset_minutes != null ? s.broker_utc_offset_minutes : '');
+  }
+  if (loginInput) { loginInput.disabled = running; }
+  if (offsetInput) { offsetInput.disabled = running; }
+  if (saveBtn) { saveBtn.disabled = running; }
+  if (running) {
+    setAccountStatus('Stop the agent to change account details.', 'warn');
+  } else if (accountFormDirty) {
+    setAccountStatus('Unsaved changes.', 'warn');
+  } else if (settings.error) {
+    setAccountStatus('Saved file unreadable: ' + settings.error, 'bad');
+  } else if (settings.source === 'saved') {
+    setAccountStatus('Saved locally' + (settings.saved_at_utc ? ' · ' + settings.saved_at_utc : ''), 'ok');
+  } else if (settings.source === 'cli') {
+    setAccountStatus('Set by launcher flags — save to persist.', 'warn');
+  } else {
+    setAccountStatus('Using defaults — save to persist.', 'muted');
+  }
+  var chip = byId('accountMatchChip');
+  if (!chip) { return; }
+  var connected = s ? s.account_login : null;
+  var expected = s ? s.expected_login : null;
+  var mode = s ? s.account_trade_mode : null;
+  if (connected == null || connected === '') {
+    chip.textContent = 'MT5 LOGIN UNKNOWN';
+    chip.className = 'chip chip-neutral';
+  } else if (expected == null || String(connected) !== String(expected)) {
+    chip.textContent = 'MISMATCH · ' + connected;
+    chip.className = 'chip chip-red';
+  } else if (mode != null && mode !== 0) {
+    chip.textContent = 'NOT DEMO · ' + connected;
+    chip.className = 'chip chip-red';
+  } else if (mode === 0) {
+    chip.textContent = 'MATCH · DEMO · ' + connected;
+    chip.className = 'chip chip-green';
+  } else {
+    chip.textContent = 'MATCH · MODE UNKNOWN · ' + connected;
+    chip.className = 'chip chip-neutral';
+  }
+}
+['expectedLoginInput', 'brokerOffsetInput'].forEach(function (id) {
+  var el = byId(id);
+  if (!el) { return; }
+  el.addEventListener('input', function () {
+    accountFormDirty = true;
+    setAccountStatus('Unsaved changes.', 'warn');
+  });
+});
+byId('accountSaveBtn').addEventListener('click', function () {
+  var loginInput = byId('expectedLoginInput');
+  var offsetInput = byId('brokerOffsetInput');
+  var login = loginInput ? String(loginInput.value).trim() : '';
+  var offset = offsetInput ? String(offsetInput.value).trim() : '';
+  if (!login || !offset) {
+    setAccountStatus('Enter both the login and the broker offset.', 'bad');
+    return;
+  }
+  setButtonState('accountSaveBtn', 'Saving...', true);
+  setAccountStatus('Saving...', 'muted');
+  postJson('/api/account/settings', {expected_login: login, broker_utc_offset_minutes: offset}, function (err, result) {
+    if (err) {
+      setButtonState('accountSaveBtn', 'Save account', false);
+      setAccountStatus(err.message, 'bad');
+      return;
+    }
+    accountFormDirty = false;
+    var settings = (result && result.account_settings) || {};
+    if (loginInput && settings.expected_login != null) { loginInput.value = settings.expected_login; }
+    if (offsetInput && settings.broker_utc_offset_minutes != null) { offsetInput.value = settings.broker_utc_offset_minutes; }
+    setButtonState('accountSaveBtn', 'Save account', false);
+    setAccountStatus('Saved locally' + (settings.saved_at_utc ? ' · ' + settings.saved_at_utc : ''), 'ok');
+    toast('Account and login details saved.');
+    getJson('/api/state', function (stateErr, data) {
+      if (!stateErr) { updateState(data); }
+    });
+  });
+});
+
+var AUTO_EXEC_STORAGE_KEY = 'goldbot.autoExecute';
+function autoExecutePreference() {
+  try {
+    var stored = localStorage.getItem(AUTO_EXEC_STORAGE_KEY);
+    if (stored === '0') { return false; }
+    if (stored === '1') { return true; }
+  } catch (e) {}
+  return true;
+}
+function syncAutoExecuteUi(on) {
+  var toggle = byId('autoExecuteToggle');
+  var label = byId('autoExecuteLabel');
+  if (!toggle) { return; }
+  toggle.checked = !!on;
+  if (label) {
+    label.className = 'override-toggle auto-exec-toggle' + (on ? ' on' : '') + (toggle.disabled ? ' disabled' : '');
+  }
+}
+syncAutoExecuteUi(autoExecutePreference());
+byId('autoExecuteToggle').addEventListener('change', function (e) {
+  var target = e.target || e.srcElement;
+  var on = !!target.checked;
+  try { localStorage.setItem(AUTO_EXEC_STORAGE_KEY, on ? '1' : '0'); } catch (err) {}
+  syncAutoExecuteUi(on);
+  toast('Auto execute ' + (on ? 'ON' : 'OFF') + ' for the next agent start.');
+});
 byId('startAgentBtn').addEventListener('click', function () {
+  var autoToggle = byId('autoExecuteToggle');
+  var autoExecute = autoToggle ? !!autoToggle.checked : true;
   setButtonState('startAgentBtn', 'Starting...', true);
-  postJson('/api/agent/start', {}, function (err, result) {
+  postJson('/api/agent/start', {auto_execute: autoExecute}, function (err, result) {
     if (err) {
       setButtonState('startAgentBtn', 'Start Agent', false);
       alert(err.message);
       return;
     }
     setButtonState('startAgentBtn', 'Running', true);
-    toast('Agent started.');
+    toast('Agent started with auto execute ' + (autoExecute ? 'ON' : 'OFF') + '.');
   });
 });
 byId('stopAgentBtn').addEventListener('click', function () {
@@ -2137,6 +2273,17 @@ h1,h2,h3{margin:0;font-weight:700}
 .top-panel-row .mission-panel{margin-top:0}
 @media (max-width:1180px){.top-panel-row{grid-template-columns:1fr}}
 .profile-panel{padding:12px;margin-top:0;min-width:0;display:block}
+.account-panel{padding:12px;margin-top:12px}
+.account-header{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.account-form{display:grid;grid-template-columns:minmax(180px,1fr) minmax(180px,1fr) auto;gap:12px;align-items:end;margin-top:8px}
+.account-form .field{margin:0}
+.account-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-bottom:8px}
+.account-save-status{font-size:11px}
+.account-save-status.ok{color:#86efac}
+.account-save-status.warn{color:#fbbf24}
+.account-save-status.bad{color:#fca5a5}
+.account-note{margin:8px 0 0;color:var(--muted);font-size:11px}
+@media (max-width:760px){.account-form{grid-template-columns:1fr}.account-actions{padding-bottom:0}}
 .profile-collapsed .profile-body{display:none}
 .profile-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;background:transparent;border:none;color:inherit;text-align:left;cursor:pointer;padding:0}
 .profile-toggle:focus-visible{outline:2px solid var(--cyan);outline-offset:4px}
@@ -2294,6 +2441,9 @@ body.conn-lost{padding-top:42px}
 .override-toggle{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid var(--border);border-radius:8px;background:#0a0a0a;color:var(--muted);font-weight:700;font-size:11px;cursor:pointer;user-select:none;white-space:nowrap}
 .override-toggle input{accent-color:#f59e0b;cursor:pointer;transform:scale(1.2)}
 .override-toggle.on{color:#fca5a5;border-color:#7f1d1d;box-shadow:0 0 14px rgba(239,68,68,.45)}
+.auto-exec-toggle.on{color:#86efac;border-color:#14532d;box-shadow:0 0 14px rgba(34,197,94,.35)}
+.override-toggle.disabled{opacity:.55;cursor:not-allowed}
+.override-toggle input:disabled{cursor:not-allowed}
 .bell-wrap{position:relative;display:inline-flex}
 .bell-btn{position:relative;background:var(--panel2);border:1px solid var(--border);color:var(--muted);border-radius:10px;padding:8px 10px;cursor:pointer;transition:all .15s ease;line-height:0}
 .bell-btn:hover{border-color:#334155;color:var(--text)}
@@ -2628,6 +2778,15 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
     risk = state.get("risk_state") or {}
     kill_switch = risk.get("kill_switch")
     drawdown = risk.get("current_drawdown_pct")
+    expected_login = int(state.get("expected_login") or 0)
+    broker_offset = int(state.get("broker_utc_offset_minutes") or 0)
+    account_settings = state.get("account_settings") or {}
+    account_source = str(account_settings.get("source") or "default")
+    account_source_text = {
+        "saved": "Saved locally",
+        "cli": "Set by launcher flags",
+        "default": "Using defaults",
+    }.get(account_source, "Using defaults")
 
     body = f"""
 <div id="connBanner" class="conn-banner" role="alert" aria-live="assertive">
@@ -2644,6 +2803,10 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
     </div>
   </div>
   <div class="controls">
+    <label class="override-toggle auto-exec-toggle on" id="autoExecuteLabel" title="Standing authorization for guarded demo orders. ON by default; turn off to require Accept &amp; Execute. Applies when this dashboard starts the agent.">
+      <input type="checkbox" id="autoExecuteToggle" checked />
+      <span>AUTO EXECUTE</span>
+    </label>
     <button id="startAgentBtn" class="btn btn-primary" type="button">{'Running' if running else 'Start Agent'}</button>
     <button id="stopAgentBtn" class="btn btn-danger" type="button" {'disabled' if not running else ''}>Stop Agent</button>
     <button id="killSwitchBtn" class="btn btn-kill-switch" type="button" title="EMERGENCY: flatten all XAUUSD demo positions and halt the bot">KILL SWITCH</button>
@@ -2733,6 +2896,29 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
 </section>
 
 </div>
+
+<section class="panel account-panel" id="accountPanel">
+  <div class="account-header">
+    <div>
+      <h2 class="panel-title">Account &amp; Login</h2>
+      <p class="panel-subtitle">Set the demo account the bot must see. MT5 login happens in the terminal; no password is stored here.</p>
+    </div>
+    <span class="chip chip-neutral" id="accountMatchChip">MT5 LOGIN UNKNOWN</span>
+  </div>
+  <div class="account-form">
+    <label class="field"><span>Expected demo login</span>
+      <input id="expectedLoginInput" type="number" inputmode="numeric" min="1" step="1" value="{expected_login}" autocomplete="off">
+    </label>
+    <label class="field"><span>Broker UTC offset (minutes)</span>
+      <input id="brokerOffsetInput" type="number" inputmode="numeric" min="-720" max="840" step="15" value="{broker_offset}" autocomplete="off">
+    </label>
+    <div class="account-actions">
+      <button id="accountSaveBtn" class="btn btn-primary" type="button">Save account</button>
+      <span id="accountSaveStatus" class="account-save-status muted">{account_source_text}</span>
+    </div>
+  </div>
+  <p class="account-note">The bot never stores your MT5 password and never logs in to MT5. Log in to the demo account in the terminal, then save the expected login here. The agent refuses to start or send if the connected account does not match. Broker offset is human-confirmed and used for session/news timing.</p>
+</section>
 
 <section class="panel agent-steps" id="agentStepsPanel">
   <h2 class="panel-title">Agent Steps</h2>

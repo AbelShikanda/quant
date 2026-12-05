@@ -733,6 +733,24 @@ def make_synthetic_macro_store(
     return store
 
 
+def vintage_from_column(column: str | None) -> date | None:
+    """Return the ALFRED vintage date encoded in a value column name.
+
+    ALFRED CSV downloads encode the vintage as a ``_YYYYMMDD`` suffix on the
+    value column, e.g. ``DTWEXBGS_20261201``.  That suffix is the release date
+    and therefore the true knowledge time of every value in the column.
+    """
+    if not column:
+        return None
+    parts = str(column).rsplit("_", 1)
+    if len(parts) != 2 or len(parts[1]) != 8 or not parts[1].isdigit():
+        return None
+    try:
+        return datetime.strptime(parts[1], "%Y%m%d").date()
+    except ValueError:
+        return None
+
+
 def load_fred_csv(
     text: str,
     *,
@@ -743,10 +761,17 @@ def load_fred_csv(
 ) -> list[MacroObservation]:
     """Load a FRED/ALFRED-style CSV.
 
-    If a ``vintage_date``, ``knowledge_time``, or ALFRED ``realtime_start``
-    column exists, it is used as the knowledge time.  Otherwise the observation
-    date plus a conservative release lag is used.  ALFRED rows are therefore
-    replayed at their vintage release time, not at the observation date.
+    Knowledge-time precedence:
+
+    1. an explicit ``vintage_date`` / ``knowledge_time`` / ``realtime_start``
+       column;
+    2. an ALFRED ``_YYYYMMDD`` suffix on the value column (the downloaded
+       vintage's release date);
+    3. the observation date plus a conservative release lag.
+
+    A value can never be known before its observation date, so the knowledge
+    time is clamped forward to that date.  This keeps refreshed vintages from
+    leaking into a point-in-time replay.
     """
     reader = csv.DictReader(io.StringIO(text))
     if reader.fieldnames is None:
@@ -754,10 +779,18 @@ def load_fred_csv(
     fields = list(reader.fieldnames)
     date_column = "observation_date" if "observation_date" in fields else fields[0]
     if value_column is None:
-        candidates = [name for name in fields if name != date_column and not name.startswith("vintage")]
+        candidates = [
+            name
+            for name in fields
+            if name != date_column
+            and not name.startswith("vintage")
+            and not name.startswith("realtime_")
+            and name not in {"knowledge_time"}
+        ]
         if not candidates:
             raise DataError("CSV has no value column")
         value_column = candidates[0]
+    column_vintage = vintage_from_column(value_column)
     observations: list[MacroObservation] = []
     for row in reader:
         raw_date = (row.get(date_column) or "").strip()
@@ -772,13 +805,25 @@ def load_fred_csv(
             or ""
         ).strip()
         if knowledge_raw:
-            knowledge_time = datetime.fromisoformat(knowledge_raw.replace("Z", "+00:00"))
+            knowledge_time = ensure_utc(
+                datetime.fromisoformat(knowledge_raw.replace("Z", "+00:00"))
+            )
+            vintage = knowledge_raw[:10]
+        elif column_vintage is not None:
+            knowledge_time = datetime.combine(
+                column_vintage, time(0, 0), tzinfo=timezone.utc
+            )
+            vintage = column_vintage.isoformat()
         else:
             knowledge_time = datetime.combine(
                 observation_date + timedelta(days=knowledge_lag_days),
                 time(0, 0),
                 tzinfo=timezone.utc,
             )
+            vintage = None
+        observed_at = datetime.combine(observation_date, time(0, 0), tzinfo=timezone.utc)
+        if knowledge_time < observed_at:
+            knowledge_time = observed_at
         observations.append(
             MacroObservation(
                 series_id=series_id,
@@ -786,11 +831,7 @@ def load_fred_csv(
                 observation_date=observation_date,
                 value=float(raw_value),
                 source_id=source_id,
-                vintage=(
-                    row.get("vintage_date")
-                    or row.get("realtime_start")
-                    or None
-                ),
+                vintage=vintage,
             )
         )
     return observations
@@ -963,11 +1004,14 @@ def load_macro_directory(path: str | Path) -> PointInTimeStore:
 
     Recognised files: ``DFII10.csv``, ``DTWEXBGS.csv``, ``T10YIE.csv``,
     their ALFRED vintage equivalents (``ALFRED_DFII10.csv``, etc.),
-    ``GLD.xlsx``, ``COT.csv``, ``COT.zip``, ``GVZ.csv``.  When an ALFRED vintage file is
-    present it takes precedence over the latest-revision FRED file for the same
-    series, so a backtest cannot accidentally use a later revision.  Missing
-    files are simply absent; the fundamental engine reports them as
-    missing/stale rather than filling them silently.
+    ``TREASURY_REAL_YIELD.csv`` (fallback only), ``GLD.xlsx``, ``COT.csv``,
+    ``COT.zip``, ``GVZ.csv``.  When an ALFRED vintage file is present it takes
+    precedence over the latest-revision FRED file for the same series, so a
+    backtest cannot accidentally use a later revision.  When both COT files
+    exist, the one with the newest observation wins, so refreshing only the
+    ZIP cannot leave a stale CSV in force.  Missing files are simply absent;
+    the fundamental engine reports them as missing/stale rather than filling
+    them silently.
     """
     root = Path(path)
     store = PointInTimeStore()
@@ -995,17 +1039,51 @@ def load_macro_directory(path: str | Path) -> PointInTimeStore:
                     source_id=fred_source,
                 )
             )
+        elif series_id == "DFII10":
+            # Treasury is an evidence/fallback source only; it never
+            # double-counts when FRED/ALFRED is present.
+            treasury_path = root / "TREASURY_REAL_YIELD.csv"
+            if treasury_path.exists():
+                store.add_many(
+                    load_treasury_real_yield_csv(
+                        treasury_path.read_text(encoding="utf-8")
+                    )
+                )
     gld_path = root / "GLD.xlsx"
     if gld_path.exists():
         store.add_many(load_gld_xlsx(gld_path))
+
+    # COT precedence: a refresh writes both COT.zip (official archive) and a
+    # COT.csv derived from the same annual.txt rows.  If an older legacy file
+    # is still present, choose whichever source actually has the newest
+    # observation instead of blindly trusting the CSV.
     cot_csv = root / "COT.csv"
     cot_zip = root / "COT.zip"
+    cot_sources: list[tuple[str, list[MacroObservation]]] = []
     if cot_csv.exists():
-        store.add_many(
-            load_cot_csv(cot_csv.read_text(encoding="utf-8"))
+        cot_sources.append(
+            ("csv", load_cot_csv(cot_csv.read_text(encoding="utf-8")))
         )
-    elif cot_zip.exists():
-        store.add_many(load_cot_zip(cot_zip))
+    if cot_zip.exists():
+        cot_sources.append(("zip", load_cot_zip(cot_zip)))
+    if cot_sources:
+        def _cot_rank(item: tuple[str, list[MacroObservation]]) -> tuple[date, int, int]:
+            dates = [
+                observation.observation_date
+                for observation in item[1]
+                if observation.observation_date is not None
+            ]
+            # Newest observation wins.  On a tie keep the longer history (the
+            # percentile signal needs 60+ weeks); only then prefer the ZIP.
+            return (
+                max(dates) if dates else date.min,
+                len(item[1]),
+                1 if item[0] == "zip" else 0,
+            )
+
+        _, chosen = max(cot_sources, key=_cot_rank)
+        store.add_many(chosen)
+
     gvz_path = root / "GVZ.csv"
     if gvz_path.exists():
         store.add_many(load_gvz_csv(gvz_path.read_text(encoding="utf-8")))

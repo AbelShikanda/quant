@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -224,10 +225,15 @@ def test_http_csv_check_with_fake_response(monkeypatch: pytest.MonkeyPatch, tmp_
         project_root=tmp_path,
         manifest_hash="test",
     )
+    # Use a recent date so the max_age_days check stays meaningful as time
+    # passes; the fixture is about CSV parsing, not a frozen calendar.
+    latest = date.today() - timedelta(days=1)
+    prior = latest - timedelta(days=1)
+    text = f"observation_date,DFII10\n{latest},2.10\n{prior},2.05\n"
     fake = SimpleNamespace(
         status_code=200,
-        text="observation_date,DFII10\n2026-11-10,2.10\n2026-11-09,2.05\n",
-        content=b"observation_date,DFII10\n2026-11-10,2.10\n2026-11-09,2.05\n",
+        text=text,
+        content=text.encode("utf-8"),
         headers={"content-type": "text/csv"},
     )
     monkeypatch.setattr(ctx, "http_get", lambda url, timeout=None: fake)
@@ -243,7 +249,7 @@ def test_http_csv_check_with_fake_response(monkeypatch: pytest.MonkeyPatch, tmp_
         },
     )
     assert outcome.status == PASS
-    assert outcome.evidence["latest_date"] == "2026-11-10"
+    assert outcome.evidence["latest_date"] == latest.isoformat()
 
 
 def test_http_csv_stale_data_fails(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

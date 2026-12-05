@@ -15,9 +15,7 @@ trading state, no ledger rows, no scope, and nothing to MT5.
 
 from __future__ import annotations
 
-import csv
 import html
-import io
 import json
 import logging
 import sqlite3
@@ -33,8 +31,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
-import yaml
-
+from goldbot import account_settings as _account_settings
 from goldbot import feedback as _feedback
 
 DEFAULT_LEDGER = Path("reports/demo.execution.ledger.sqlite")
@@ -59,6 +56,7 @@ _CLIENT_DISCONNECT_ERRORS = (BrokenPipeError, ConnectionResetError, ConnectionAb
 
 _AGENT_LOCK = threading.Lock()
 _AGENT_PROCESS: subprocess.Popen | None = None
+_AGENT_AUTO_EXECUTE: bool | None = None
 _AGENT_STARTED_AT: datetime | None = None
 _AGENT_LOG = deque(maxlen=STARTUP_LOG_LINES)
 _AGENT_STOP_FILE: Path | None = None
@@ -183,6 +181,7 @@ def _agent_status() -> dict[str, Any]:
             "started_at_utc": _AGENT_STARTED_AT.isoformat() if _AGENT_STARTED_AT else None,
             "uptime_seconds": uptime,
             "last_exit_code": last_exit_code,
+            "auto_execute": _AGENT_AUTO_EXECUTE if running else None,
             "log_lines": len(_AGENT_LOG),
         }
 
@@ -448,13 +447,15 @@ def _position_traces(
 
 def _fundamental_components(fundamentals: dict[str, Any]) -> list[dict[str, Any]]:
     components = _json_dict(fundamentals.get("components"))
+    source_versions = _json_dict(fundamentals.get("source_versions"))
     rows: list[dict[str, Any]] = []
     for key, component in components.items():
         if not isinstance(component, dict):
             continue
+        input_id = str(component.get("input_id") or key)
         rows.append(
             {
-                "input_id": component.get("input_id") or key,
+                "input_id": input_id,
                 "series_id": component.get("series_id"),
                 "value": component.get("value"),
                 "signal": component.get("signal"),
@@ -462,6 +463,8 @@ def _fundamental_components(fundamentals: dict[str, Any]) -> list[dict[str, Any]
                 "contribution": component.get("contribution"),
                 "stale": bool(component.get("stale")),
                 "source_id": component.get("source_id"),
+                "source_version": source_versions.get(input_id),
+                "knowledge_time_utc": component.get("knowledge_time_utc"),
                 "note": component.get("note") or "",
             }
         )
@@ -958,84 +961,58 @@ def _profile_key(profile_path: str) -> str:
     return target.stem
 
 
-def _macro_freshness() -> dict[str, Any]:
-    """File-driven freshness for the binding FRED inputs (read-only).
+def _macro_freshness(
+    *,
+    macro_dir: str | Path | None = None,
+    manifest_path: str | Path | None = None,
+    as_of_utc: datetime | None = None,
+    use_cache: bool = True,
+) -> dict[str, Any]:
+    """Per-input freshness using the same store and engine as the bot.
 
-    Reads the manifest limits but NEVER writes them. The binding broad_usd
-    file honours the loader's ALFRED-vintage precedence.
+    The old bell aged the raw observation date with ``<= limit`` while the
+    engine aged ``knowledge_time_utc`` with ``> limit``.  This now delegates to
+    :mod:`goldbot.freshness`, which runs ``FundamentalEngine`` over
+    ``load_macro_directory`` so the bell, Decision Evidence and gate blocker
+    cannot disagree.  It is read-only and never edits the manifest.
     """
-    from .refresh import _latest_observation, _value_column, _validate_fred_csv
+    from .freshness import freshness_report
+    from .manifest import load_manifest
 
-    limits: dict[str, Any] = {}
+    root = ROOT
+    scope_path = Path(manifest_path) if manifest_path else root / "config" / "scope.gold.v1.yaml"
+    macro_path = Path(macro_dir) if macro_dir else root / "data" / "raw" / "macro"
     try:
-        scope = yaml.safe_load((ROOT / "config" / "scope.gold.v1.yaml").read_text(encoding="utf-8"))
-        limits = dict(
-            ((scope or {}).get("strategy", {}) or {}).get("fundamental", {}).get("stale_after_days", {}) or {}
-        )
-    except Exception:  # noqa: BLE001 - fall back to the manifest defaults
-        limits = {}
-
-    def limit_for(key: str, default: int) -> int:
-        try:
-            return int(limits.get(key, default))
-        except (TypeError, ValueError):
-            return default
-
-    broad_limit = limit_for("broad_usd", 5)
-    ry_limit = limit_for("real_yield_10y", 5)
-    be_limit = limit_for("breakeven_10y", 5)
-
-    macro_dir = ROOT / "data" / "raw" / "macro"
-    broad_file = macro_dir / (
-        "ALFRED_DTWEXBGS.csv" if (macro_dir / "ALFRED_DTWEXBGS.csv").exists() else "DTWEXBGS.csv"
-    )
-    files = [
-        ("DFII10", macro_dir / "DFII10.csv", "DFII10", ry_limit),
-        ("DTWEXBGS", broad_file, "DTWEXBGS", broad_limit),
-        ("T10YIE", macro_dir / "T10YIE.csv", "T10YIE", be_limit),
-    ]
-    series: list[dict[str, Any]] = []
-    all_ok = True
-    today = _utc_now().date()
-    for series_id, path, column_hint, limit in files:
-        entry: dict[str, Any] = {
-            "series_id": series_id,
-            "path": str(path),
-            "limit_days": limit,
-            "latest_date": None,
-            "age_days": None,
+        manifest = load_manifest(scope_path)
+    except Exception as exc:  # noqa: BLE001 - report, don't crash the dashboard
+        return {
             "ok": False,
-            "error": None,
+            "series": [],
+            "missing_inputs": [],
+            "stale_inputs": [],
+            "blocking_missing_inputs": [],
+            "blocking_stale_inputs": [],
+            "checked_at_utc": _utc_now().isoformat(),
+            "error": f"{type(exc).__name__}: {exc}",
         }
-        if not path.exists():
-            entry["error"] = "file missing"
-            series.append(entry)
-            all_ok = False
-            continue
-        try:
-            text = path.read_text(encoding="utf-8")
-            fieldnames = list(csv.DictReader(io.StringIO(text.lstrip("\ufeff"))).fieldnames or [])
-            value_column = _value_column(fieldnames, column_hint)
-            latest = _latest_observation(text, value_column) if value_column else None
-            if latest is None:
-                entry["error"] = "no parseable observations"
-                all_ok = False
-            else:
-                entry["latest_date"] = latest.isoformat()
-                entry["age_days"] = (today - latest).days
-                entry["ok"] = entry["age_days"] <= limit
-                if not entry["ok"]:
-                    all_ok = False
-        except Exception as exc:  # noqa: BLE001 - report, don't crash the dashboard
-            entry["error"] = f"{type(exc).__name__}: {exc}"
-            all_ok = False
-        series.append(entry)
-
-    return {
-        "ok": all_ok,
-        "series": series,
-        "checked_at_utc": _utc_now().isoformat(),
-    }
+    try:
+        return freshness_report(
+            manifest,
+            macro_path,
+            as_of_utc=as_of_utc or _utc_now(),
+            use_cache=use_cache,
+        )
+    except Exception as exc:  # noqa: BLE001 - report, don't crash the dashboard
+        return {
+            "ok": False,
+            "series": [],
+            "missing_inputs": [],
+            "stale_inputs": [],
+            "blocking_missing_inputs": [],
+            "blocking_stale_inputs": [],
+            "checked_at_utc": _utc_now().isoformat(),
+            "error": f"{type(exc).__name__}: {exc}",
+        }
 
 
 _WGC_REPORT_CACHE: dict[tuple, dict[str, Any]] = {}
@@ -1185,40 +1162,79 @@ def _build_notifications(state: dict[str, Any]) -> list[dict[str, Any]]:
     notifications: list[dict[str, Any]] = []
     proofs = state.get("proofs") or {}
 
-    # --- macro freshness -------------------------------------------------
+    # --- macro freshness: one item per fundamental input ------------------
     macro = proofs.get("macro") or {}
-    macro_ok = bool(macro.get("ok"))
-    series_text = ", ".join(
-        f"{item.get('series_id')}={item.get('latest_date') or 'n/a'} "
-        f"({'ok' if item.get('age_days') is not None and item.get('age_days') <= item.get('limit_days') else 'STALE'})"
-        for item in macro.get("series", [])
-    )
-    notifications.append(
-        {
-            "id": "macro_data",
-            "severity": "info" if macro_ok else "warning",
-            "title": "Macro data is fresh" if macro_ok else "Macro data is stale or missing",
-            "note": (
-                (
-                    f"All binding FRED inputs are within their manifest limits and fresh enough for gating "
-                    f"({series_text}). Verified from data/raw/macro at {macro.get('checked_at_utc', 'n/a')}."
-                )
-                if macro_ok
-                else (
-                    f"The bot stays blocked on stale/missing macro data ({series_text or 'no files readable'}). "
-                    "Use the Refresh button to re-download from FRED. The 5-day broad_usd limit applies as written "
-                    "in the manifest and is never widened."
-                )
-            ),
-            "action": "refresh",
-            "completed": macro_ok,
-            "proof": (
-                f"macro files verified {macro.get('checked_at_utc')}"
-                if macro_ok
-                else None
-            ),
-        }
-    )
+    macro_series = [
+        item for item in (macro.get("series") or []) if isinstance(item, dict)
+    ]
+    if not macro_series:
+        notifications.append(
+            {
+                "id": "macro_data",
+                "severity": "warning",
+                "title": "Macro data could not be read",
+                "note": (
+                    macro.get("error")
+                    or "No fundamental inputs could be evaluated. Check data/raw/macro and the manifest."
+                ),
+                "action": "refresh",
+                "completed": False,
+                "proof": None,
+            }
+        )
+    for item in macro_series:
+        if bool(item.get("manual")):
+            # WGC/IMF is a HUMAN_JUDGMENT item with its own persistent bell
+            # entry below; never auto-clear or auto-refresh it.
+            continue
+        status = str(item.get("status") or "missing")
+        if status == "ok":
+            continue
+        input_id = str(item.get("input_id") or item.get("series_id") or "unknown")
+        blocking = bool(item.get("blocking", float(item.get("weight") or 0.0) > 0.0))
+        label = str(item.get("label") or input_id)
+        series_id = str(item.get("series_id") or input_id)
+        limit_days = item.get("limit_days")
+        age_days = item.get("age_days")
+        age_text = f"{age_days:.1f}d" if isinstance(age_days, (int, float)) else "unknown age"
+        paths = [str(path) for path in (item.get("paths") or []) if path]
+        path_text = ", ".join(paths) if paths else "no local file"
+        source_url = item.get("source_url")
+        if status == "missing":
+            title = f"Macro input missing: {label}"
+            detail = (
+                f"No point-in-time observation for {series_id}. "
+                f"Expected local file(s): {path_text}."
+            )
+        else:
+            title = f"Macro input stale: {label}"
+            detail = (
+                f"{series_id} is {age_text} old by knowledge time "
+                f"(limit {limit_days}d); last observation {item.get('observation_date') or 'n/a'}, "
+                f"known at {item.get('knowledge_time_utc') or 'n/a'}. "
+                f"Local file(s): {path_text}."
+            )
+        if source_url:
+            detail += f" Source: {source_url}."
+        detail += (
+            " Use Refresh data to re-download this input. The manifest limit is "
+            "never widened."
+        )
+        notifications.append(
+            {
+                "id": f"fundamental:{input_id}",
+                "severity": "warning" if blocking else "info",
+                "title": title,
+                "note": detail,
+                "action": "refresh",
+                "input_id": input_id,
+                "series_id": series_id,
+                "path": item.get("path"),
+                "source_url": source_url,
+                "completed": False,
+                "proof": None,
+            }
+        )
 
     # --- WGC central-bank gold (monthly human download; proven via file + ledger) ---
     wgc = proofs.get("wgc") or {}
@@ -1226,6 +1242,9 @@ def _build_notifications(state: dict[str, Any]) -> list[dict[str, Any]]:
     wgc_status = wgc.get("status", "waiting")
     wgc_age = wgc.get("age_days")
     wgc_file = wgc.get("file_name")
+    wgc_dir = ROOT / "data" / "manual" / "wgc"
+    wgc_path = (wgc_dir / wgc_file) if wgc_file else wgc_dir
+    path_hint = f"Exact local path: {wgc_path}."
     if wgc_completed:
         wgc_note = (
             f"Reconfirmed from the newest file: {wgc_file} "
@@ -1235,30 +1254,30 @@ def _build_notifications(state: dict[str, Any]) -> list[dict[str, Any]]:
     elif wgc_status == "waiting":
         wgc_note = (
             "No XLSX found in data/manual/wgc/. Download the monthly WGC/IMF file (link below), "
-            "place it there, then hit Reconfirm."
+            f"place it at {wgc_path}, then hit Reconfirm."
         )
     elif wgc_status == "fail":
         wgc_note = (
             f"WGC file present but failed checks: {wgc.get('detail') or 'parse error'}. "
-            "Replace the file, then Reconfirm."
+            f"{path_hint} Replace the file, then Reconfirm."
         )
     elif wgc_status == "stale":
         wgc_note = (
             f"File {wgc_file} is {wgc_age} days old (monthly cadence). "
-            "Download the new WGC/IMF file, place it in data/manual/wgc/, then Reconfirm."
+            f"Download the new WGC/IMF file, place it at {wgc_path}, then Reconfirm."
         )
     elif wgc_status == "review":
         wgc_note = (
             f"Newest file {wgc_file} does NOT tally with the manifest/review file "
-            f"({wgc.get('review_file')}). Align the filename (or have the owner update the manifest), "
-            "then Reconfirm — the M1 review evidence must reference the same file."
+            f"({wgc.get('review_file')}). {path_hint} Align the filename (or have the owner "
+            "update the manifest), then Reconfirm — the M1 review evidence must reference the same file."
         )
     else:  # present + fresh + parseable but not yet reconfirmed for this exact file
         tally = wgc.get("tallies_with_review")
         tally_text = "tallies with the review file" if tally else "NOT tallied with the review file"
         wgc_note = (
             f"File {wgc_file} parses ({wgc.get('rows')} rows, {wgc_age}d since download, {tally_text}) "
-            "but has not been reconfirmed yet. Hit Reconfirm to verify and log it."
+            f"but has not been reconfirmed yet. {path_hint} Hit Reconfirm to verify and log it."
         )
     notifications.append(
         {
@@ -1269,13 +1288,16 @@ def _build_notifications(state: dict[str, Any]) -> list[dict[str, Any]]:
             "action": "reconfirm",
             "link": WGC_XLSX_URL,
             "link_text": "Download the Excel file",
+            "path": str(wgc_path),
+            "source_url": WGC_XLSX_URL,
             "completed": wgc_completed,
             "proof": wgc.get("proof"),
         }
     )
 
+    signoff_path = ROOT / "reports" / "m1.signoff.json"
     try:
-        signoff_exists = (ROOT / "reports" / "m1.signoff.json").exists()
+        signoff_exists = signoff_path.exists()
     except OSError:
         signoff_exists = False
 
@@ -1285,8 +1307,12 @@ def _build_notifications(state: dict[str, Any]) -> list[dict[str, Any]]:
                 "id": "human.signoff",
                 "severity": "warning",
                 "title": "M1 sign-off not recorded",
-                "note": "reports/m1.signoff.json is missing. Record it after reviewing the M1 validator report.",
+                "note": (
+                    f"Missing exact path: {signoff_path}. Record it after reviewing "
+                    "reports/gold.v1.validation.json and the M1 validator report."
+                ),
                 "action": "none",
+                "path": str(signoff_path),
                 "completed": False,
                 "proof": None,
             }
@@ -1304,7 +1330,8 @@ def _build_notifications(state: dict[str, Any]) -> list[dict[str, Any]]:
                 if kill_proof
                 else (
                     "Required before promotion. Clears automatically once kill-switch evidence "
-                    "(component/category 'kill_switch' or 'kill_switch_drill') is recorded in the ledger."
+                    "(component/category 'kill_switch' or 'kill_switch_drill') is recorded in the ledger. "
+                    "Run: goldbot kill-switch --ledger <path>."
                 )
             ),
             "action": "none",
@@ -1325,7 +1352,7 @@ def _build_notifications(state: dict[str, Any]) -> list[dict[str, Any]]:
                 if reconnect_proof
                 else (
                     "Required before promotion. Clears automatically once a reconnect-drill "
-                    "evidence record is in the ledger (goldbot reconnect-drill)."
+                    "evidence record is in the ledger. Run: goldbot reconnect-drill --ledger <path>."
                 )
             ),
             "action": "none",
@@ -1434,6 +1461,7 @@ def _agent_command(
     bars: int,
     context_bars: int,
     stop_file: str | None,
+    auto_execute: bool = True,
 ) -> list[str]:
     cmd = _python_command() + [
         "-m",
@@ -1458,6 +1486,8 @@ def _agent_command(
         "--context-bars",
         str(context_bars),
     ]
+    if auto_execute:
+        cmd.append("--auto-execute")
     if stop_file:
         cmd += ["--stop-file", stop_file]
     return cmd
@@ -1537,8 +1567,8 @@ def _close_position_command(
     ]
 
 
-def _refresh_macro_command() -> list[str]:
-    return _python_command() + [
+def _refresh_macro_command(input_id: str | None = None) -> list[str]:
+    command = _python_command() + [
         "-m",
         "goldbot.cli",
         "refresh-macro",
@@ -1549,6 +1579,9 @@ def _refresh_macro_command() -> list[str]:
         "--ledger",
         EXECUTION_LEDGER,
     ]
+    if input_id:
+        command.extend(["--input", str(input_id)])
+    return command
 
 
 def _exec_quality(connection) -> dict[str, Any]:
@@ -2035,13 +2068,32 @@ def _kill_switch_command(*, expected_login: int, broker_utc_offset_minutes: int)
     ]
 
 
+def _payload_flag(payload: dict[str, Any], key: str, *, default: bool = True) -> bool:
+    """Read a boolean flag from a JSON body without trusting string truthiness."""
+    value = payload.get(key, default)
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() not in {"", "0", "false", "no", "off"}
+    return bool(value)
+
+
 def _start_agent(
     server: "LiveDashboardServer",
+    *,
+    auto_execute: bool = True,
 ) -> dict[str, Any]:
-    global _AGENT_PROCESS, _AGENT_STARTED_AT, _AGENT_STOP_FILE
+    global _AGENT_PROCESS, _AGENT_STARTED_AT, _AGENT_STOP_FILE, _AGENT_AUTO_EXECUTE
     with _AGENT_LOCK:
         if _AGENT_PROCESS is not None and _AGENT_PROCESS.poll() is None:
-            return {"started": False, "error": "agent is already running", "pid": _AGENT_PROCESS.pid}
+            return {
+                "started": False,
+                "error": "agent is already running",
+                "pid": _AGENT_PROCESS.pid,
+                "auto_execute": _AGENT_AUTO_EXECUTE,
+            }
 
         stop_file = Path(server.ledger_path).parent / f"agent-stop-{_utc_now().strftime('%Y%m%d%H%M%S%f')}.flag"
         _AGENT_STOP_FILE = stop_file
@@ -2056,6 +2108,7 @@ def _start_agent(
             bars=server.bars,
             context_bars=server.context_bars,
             stop_file=str(stop_file),
+            auto_execute=auto_execute,
         )
         _AGENT_LOG.clear()
         _append_log("INFO", f"spawning agent: {' '.join(cmd)}")
@@ -2076,8 +2129,10 @@ def _start_agent(
 
         _AGENT_PROCESS = process
         _AGENT_STARTED_AT = _utc_now()
+        _AGENT_AUTO_EXECUTE = bool(auto_execute)
 
         def _read_output() -> None:
+            global _AGENT_AUTO_EXECUTE
             exit_code: int | None = None
             try:
                 assert process.stdout is not None
@@ -2091,16 +2146,24 @@ def _start_agent(
                     exit_code = process.poll()
                 level = "INFO" if exit_code in (0, None) else "ERROR"
                 _append_log(level, f"agent exited with code {exit_code}")
+                if _AGENT_PROCESS is process:
+                    _AGENT_AUTO_EXECUTE = None
 
         threading.Thread(target=_read_output, daemon=True).start()
-        return {"started": True, "pid": process.pid, "cmd": cmd}
+        return {
+            "started": True,
+            "pid": process.pid,
+            "auto_execute": bool(auto_execute),
+            "cmd": cmd,
+        }
 
 
 def _stop_agent(server: "LiveDashboardServer") -> dict[str, Any]:
-    global _AGENT_PROCESS
+    global _AGENT_PROCESS, _AGENT_AUTO_EXECUTE
     with _AGENT_LOCK:
         process = _AGENT_PROCESS
         if process is None or process.poll() is not None:
+            _AGENT_AUTO_EXECUTE = None
             return {"stopped": False, "error": "agent is not running"}
         if _AGENT_STOP_FILE is not None:
             try:
@@ -2117,6 +2180,7 @@ def _stop_agent(server: "LiveDashboardServer") -> dict[str, Any]:
                 process.kill()
                 process.wait()
         _AGENT_PROCESS = None
+        _AGENT_AUTO_EXECUTE = None
         return {"stopped": True}
 
 
@@ -2142,11 +2206,13 @@ class LiveDashboardServer(ThreadingHTTPServer):
         profile: str = "config/profiles/micro_50.yaml",
         macro_dir: str = "data/raw/macro",
         manifest_rel: str = "config/scope.gold.v1.yaml",
-        broker_utc_offset_minutes: int = 120,
-        expected_login: int = 106806652,
+        broker_utc_offset_minutes: int = _account_settings.DEFAULT_BROKER_UTC_OFFSET_MINUTES,
+        expected_login: int = _account_settings.DEFAULT_EXPECTED_LOGIN,
         interval_seconds: float = DEFAULT_INTERVAL_SECONDS,
         bars: int = DEFAULT_BARS,
         context_bars: int = DEFAULT_CONTEXT_BARS,
+        settings_path: str | Path | None = None,
+        account_settings: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(server_address, handler_class)
         self.ledger_path = Path(ledger_path)
@@ -2160,6 +2226,18 @@ class LiveDashboardServer(ThreadingHTTPServer):
         self.interval_seconds = float(interval_seconds)
         self.bars = int(bars)
         self.context_bars = int(context_bars)
+        self.settings_path = Path(settings_path) if settings_path else None
+        self.account_settings = {
+            "version": _account_settings.SETTINGS_VERSION,
+            "expected_login": self.expected_login,
+            "broker_utc_offset_minutes": self.broker_utc_offset_minutes,
+            "updated_at_utc": None,
+            "source": "default",
+            "path": str(self.settings_path) if self.settings_path else None,
+            "saved_at_utc": None,
+            "error": None,
+            **(account_settings or {}),
+        }
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         """Keep routine client disconnects out of stderr; surface real faults."""
@@ -2333,7 +2411,8 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/agent/start":
-            result = _start_agent(self.server)
+            auto_execute = _payload_flag(payload, "auto_execute", default=True)
+            result = _start_agent(self.server, auto_execute=auto_execute)
             ok = result.get("started", False)
             _json_response(self, HTTPStatus.OK if ok else HTTPStatus.CONFLICT, {"v": 1, "ok": ok, **result})
             return
@@ -2524,15 +2603,20 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/refresh-macro":
-            cmd = _refresh_macro_command()
-            _append_log("INFO", "macro refresh requested from dashboard")
+            input_id = str(payload.get("input_id") or payload.get("input") or "").strip() or None
+            cmd = _refresh_macro_command(input_id=input_id)
+            _append_log(
+                "INFO",
+                "macro refresh requested from dashboard"
+                + (f" for input {input_id}" if input_id else ""),
+            )
             try:
                 proc = subprocess.run(
                     cmd,
                     cwd=str(ROOT),
                     capture_output=True,
                     text=True,
-                    timeout=120,
+                    timeout=300,
                 )
             except subprocess.TimeoutExpired:
                 _json_response(
@@ -2603,6 +2687,70 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
                     "stdout_tail": stdout_tail,
                     "stderr_tail": stderr_tail,
                 },
+            )
+            return
+
+        if path == "/api/account/settings":
+            if _agent_status().get("running"):
+                _json_response(
+                    self,
+                    HTTPStatus.CONFLICT,
+                    {
+                        "v": 1,
+                        "ok": False,
+                        "error": "stop the agent before changing account/login details",
+                    },
+                )
+                return
+            if self.server.settings_path is None:
+                _json_response(
+                    self,
+                    HTTPStatus.SERVICE_UNAVAILABLE,
+                    {
+                        "v": 1,
+                        "ok": False,
+                        "error": "account-settings persistence is not configured",
+                    },
+                )
+                return
+            try:
+                settings = _account_settings.save_account_settings(
+                    payload,
+                    path=self.server.settings_path,
+                )
+            except _account_settings.AccountSettingsError as exc:
+                _json_response(
+                    self,
+                    HTTPStatus.BAD_REQUEST,
+                    {"v": 1, "ok": False, "error": str(exc)},
+                )
+                return
+            except OSError as exc:
+                _json_response(
+                    self,
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    {
+                        "v": 1,
+                        "ok": False,
+                        "error": f"could not save account settings: {type(exc).__name__}: {exc}",
+                    },
+                )
+                return
+            self.server.expected_login = int(settings["expected_login"])
+            self.server.broker_utc_offset_minutes = int(
+                settings["broker_utc_offset_minutes"]
+            )
+            self.server.account_settings = dict(settings)
+            _append_log(
+                "INFO",
+                "account/login settings saved: "
+                f"login={settings['expected_login']} "
+                f"offset={settings['broker_utc_offset_minutes']}m",
+            )
+            _json_response(
+                self,
+                HTTPStatus.OK,
+                {"v": 1, "ok": True, "account_settings": settings},
             )
             return
 
@@ -2728,6 +2876,17 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
             state["profile_spec"] = {}
         state["selected_profile"] = _profile_key(self.server.profile)
         state["expected_login"] = self.server.expected_login
+        state["broker_utc_offset_minutes"] = self.server.broker_utc_offset_minutes
+        state["account_settings"] = {
+            **self.server.account_settings,
+            "expected_login": self.server.expected_login,
+            "broker_utc_offset_minutes": self.server.broker_utc_offset_minutes,
+            "path": (
+                str(self.server.settings_path)
+                if self.server.settings_path
+                else self.server.account_settings.get("path")
+            ),
+        }
         try:
             state["notifications"] = _build_notifications(state)
         except Exception:  # noqa: BLE001 - notifications are optional
@@ -2824,11 +2983,13 @@ def make_server(
     profile: str = "config/profiles/micro_50.yaml",
     macro_dir: str = "data/raw/macro",
     manifest_rel: str = "config/scope.gold.v1.yaml",
-    broker_utc_offset_minutes: int = 120,
-    expected_login: int = 106806652,
+    broker_utc_offset_minutes: int = _account_settings.DEFAULT_BROKER_UTC_OFFSET_MINUTES,
+    expected_login: int = _account_settings.DEFAULT_EXPECTED_LOGIN,
     interval_seconds: float = DEFAULT_INTERVAL_SECONDS,
     bars: int = DEFAULT_BARS,
     context_bars: int = DEFAULT_CONTEXT_BARS,
+    settings_path: str | Path | None = None,
+    account_settings: dict[str, Any] | None = None,
 ) -> LiveDashboardServer:
     _validate_host(host)
     if not 0 <= int(port) <= 65535:
@@ -2847,6 +3008,8 @@ def make_server(
         interval_seconds=interval_seconds,
         bars=bars,
         context_bars=context_bars,
+        settings_path=settings_path,
+        account_settings=account_settings,
     )
 
 
@@ -2860,13 +3023,18 @@ def serve_live_dashboard(
     profile: str = "config/profiles/micro_50.yaml",
     macro_dir: str = "data/raw/macro",
     manifest_rel: str = "config/scope.gold.v1.yaml",
-    broker_utc_offset_minutes: int = 120,
-    expected_login: int = 106806652,
+    broker_utc_offset_minutes: int | None = None,
+    expected_login: int | None = None,
     interval_seconds: float = DEFAULT_INTERVAL_SECONDS,
     bars: int = DEFAULT_BARS,
     context_bars: int = DEFAULT_CONTEXT_BARS,
     open_browser: bool = False,
 ) -> None:
+    account_settings = _account_settings.resolve_account_settings(
+        expected_login=expected_login,
+        broker_utc_offset_minutes=broker_utc_offset_minutes,
+        path=_account_settings.DEFAULT_SETTINGS_PATH,
+    )
     server = make_server(
         ledger_path=ledger_path,
         host=host,
@@ -2876,16 +3044,24 @@ def serve_live_dashboard(
         profile=profile,
         macro_dir=macro_dir,
         manifest_rel=manifest_rel,
-        broker_utc_offset_minutes=broker_utc_offset_minutes,
-        expected_login=expected_login,
+        broker_utc_offset_minutes=int(account_settings["broker_utc_offset_minutes"]),
+        expected_login=int(account_settings["expected_login"]),
         interval_seconds=interval_seconds,
         bars=bars,
         context_bars=context_bars,
+        settings_path=_account_settings.DEFAULT_SETTINGS_PATH,
+        account_settings=account_settings,
     )
     bound_host, bound_port = server.server_address[:2]
     url = f"http://{bound_host}:{bound_port}/"
     print(f"[dashboard-live] serving read-only dashboard at {url}")
     print(f"[dashboard-live] ledger: {Path(ledger_path).resolve()}")
+    print(
+        "[dashboard-live] account: "
+        f"login={server.expected_login} "
+        f"broker_utc_offset_minutes={server.broker_utc_offset_minutes} "
+        f"({server.account_settings.get('source', 'default')})"
+    )
     print("[dashboard-live] press Ctrl+C to stop")
     if open_browser:
         import threading as _threading

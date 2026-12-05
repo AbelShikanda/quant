@@ -20,11 +20,14 @@ from goldbot.contracts import (
     StrategyDecision,
     TechnicalView,
 )
+from goldbot import account_settings
 from goldbot.cli import build_parser
 from goldbot.ledger import Ledger
 from goldbot.live_dashboard import (
     LiveDashboardHandler,
+    _agent_command,
     _json_response,
+    _payload_flag,
     load_state,
     make_server,
     render_page,
@@ -416,6 +419,44 @@ def test_render_page_is_agentic_and_has_agent_markup(tmp_path: Path) -> None:
     # feedback moved to its own page
     assert 'id="feedbackSection"' not in page
     assert 'href="/feedback"' in page
+    # auto-execution is on by default and can be turned off before starting
+    assert 'id="autoExecuteToggle"' in page
+    assert 'id="autoExecuteToggle" checked' in page
+    assert 'AUTO EXECUTE' in page
+    assert '{auto_execute: autoExecute}' in page
+    # account/login details are editable and persisted
+    assert 'id="accountPanel"' in page
+    assert 'id="expectedLoginInput"' in page
+    assert 'id="brokerOffsetInput"' in page
+    assert 'id="accountSaveBtn"' in page
+    assert 'Account &amp; Login' in page
+
+
+def test_agent_command_auto_execute_defaults_on_and_can_be_disabled() -> None:
+    common = dict(
+        profile_rel="config/profiles/micro_50.yaml",
+        macro_dir="data/raw/macro",
+        ledger_path="reports/demo.execution.ledger.sqlite",
+        manifest_rel="config/scope.gold.v1.yaml",
+        broker_utc_offset_minutes=120,
+        expected_login=106806652,
+        interval_seconds=15.0,
+        bars=1600,
+        context_bars=500,
+        stop_file=None,
+    )
+    assert "--auto-execute" in _agent_command(**common)
+    assert "--auto-execute" not in _agent_command(**common, auto_execute=False)
+
+
+def test_payload_flag_defaults_on_and_parses_false_strings() -> None:
+    assert _payload_flag({}, "auto_execute") is True
+    assert _payload_flag({"auto_execute": True}, "auto_execute") is True
+    assert _payload_flag({"auto_execute": False}, "auto_execute") is False
+    assert _payload_flag({"auto_execute": "false"}, "auto_execute") is False
+    assert _payload_flag({"auto_execute": "off"}, "auto_execute") is False
+    assert _payload_flag({"auto_execute": "true"}, "auto_execute") is True
+    assert _payload_flag({"auto_execute": None}, "auto_execute") is True
 
 
 def test_copy_logs_reports_success_and_empty_terminal() -> None:
@@ -529,6 +570,129 @@ def test_cli_parser_wires_dashboard_live() -> None:
     assert args.port == 0
     assert args.refresh_seconds == 1.5
     assert args.max_rows == 10
+    assert args.expected_login is None
+    assert args.broker_utc_offset_minutes is None
+
+
+def test_account_settings_round_trip_and_validation(tmp_path: Path) -> None:
+    settings_path = tmp_path / "account.json"
+    defaults = account_settings.load_account_settings(settings_path)
+    assert defaults["source"] == "default"
+    assert defaults["expected_login"] == account_settings.DEFAULT_EXPECTED_LOGIN
+    assert (
+        defaults["broker_utc_offset_minutes"]
+        == account_settings.DEFAULT_BROKER_UTC_OFFSET_MINUTES
+    )
+
+    saved = account_settings.save_account_settings(
+        {"expected_login": "12345678", "broker_utc_offset_minutes": "180"},
+        path=settings_path,
+    )
+    assert saved["source"] == "saved"
+    loaded = account_settings.load_account_settings(settings_path)
+    assert loaded["source"] == "saved"
+    assert loaded["expected_login"] == 12345678
+    assert loaded["broker_utc_offset_minutes"] == 180
+    assert "password" not in settings_path.read_text(encoding="utf-8").lower()
+
+    with pytest.raises(account_settings.AccountSettingsError):
+        account_settings.save_account_settings(
+            {"expected_login": "not-a-number", "broker_utc_offset_minutes": "120"},
+            path=settings_path,
+        )
+    with pytest.raises(account_settings.AccountSettingsError):
+        account_settings.save_account_settings(
+            {"expected_login": "12345678", "broker_utc_offset_minutes": "9999"},
+            path=settings_path,
+        )
+
+
+def test_account_settings_resolution_prefers_explicit_cli_flags(tmp_path: Path) -> None:
+    settings_path = tmp_path / "account.json"
+    account_settings.save_account_settings(
+        {"expected_login": "12345678", "broker_utc_offset_minutes": "180"},
+        path=settings_path,
+    )
+    resolved = account_settings.resolve_account_settings(
+        expected_login=87654321,
+        path=settings_path,
+    )
+    assert resolved["expected_login"] == 87654321
+    assert resolved["broker_utc_offset_minutes"] == 180
+    assert resolved["source"] == "cli"
+
+
+def test_account_settings_endpoint_persists_and_updates_state(tmp_path: Path) -> None:
+    path = tmp_path / "account.sqlite"
+    settings_path = tmp_path / "account.json"
+    _populate_ledger(path, finished=False, mode="demo_live")
+    server = make_server(
+        ledger_path=path,
+        host="127.0.0.1",
+        port=0,
+        max_rows=5,
+        expected_login=11111111,
+        broker_utc_offset_minutes=60,
+        settings_path=settings_path,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        response = _post(
+            base + "/api/account/settings",
+            {"expected_login": "22222222", "broker_utc_offset_minutes": "-300"},
+        )
+        payload = json.loads(response.read().decode("utf-8"))
+        assert payload["ok"] is True
+        assert payload["account_settings"]["expected_login"] == 22222222
+        assert payload["account_settings"]["broker_utc_offset_minutes"] == -300
+        assert server.expected_login == 22222222
+        assert server.broker_utc_offset_minutes == -300
+        assert settings_path.exists()
+        with urllib.request.urlopen(base + "/api/state", timeout=5) as state_response:
+            state = json.loads(state_response.read().decode("utf-8"))["state"]
+            assert state["expected_login"] == 22222222
+            assert state["broker_utc_offset_minutes"] == -300
+            assert state["account_settings"]["source"] == "saved"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_account_settings_endpoint_rejects_while_agent_is_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "account-running.sqlite"
+    settings_path = tmp_path / "account-running.json"
+    _populate_ledger(path, finished=False, mode="demo_live")
+    server = make_server(
+        ledger_path=path,
+        host="127.0.0.1",
+        port=0,
+        max_rows=5,
+        settings_path=settings_path,
+    )
+    monkeypatch.setattr(
+        "goldbot.live_dashboard._agent_status",
+        lambda: {"running": True},
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            _post(
+                base + "/api/account/settings",
+                {"expected_login": "22222222", "broker_utc_offset_minutes": "120"},
+            )
+        assert exc_info.value.code == 409
+        assert not settings_path.exists()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 def _post(url: str, payload, *, content_type: str = "application/json"):

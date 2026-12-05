@@ -22,6 +22,7 @@ from .demo import _latest_closed_bar, run_demo_order
 from .econ_calendar import blackout_at
 from .ledger import Ledger
 from .manifest import as_dict, manifest_hash
+from .refresh import MacroRefreshScheduler
 from .strategy import StrategyEngine
 
 
@@ -127,6 +128,7 @@ def run_agent_loop(
     max_iterations: int | None = None,
     feed: MT5DataFeed | None = None,
     auto_execute: bool = False,
+    auto_refresh: bool = True,
 ) -> int:
     """Run the guarded agent loop. Returns 0 on clean stop, 1 on error.
 
@@ -227,12 +229,44 @@ def run_agent_loop(
                 allow_multiple_runs=True,
             )
 
+            scheduler: MacroRefreshScheduler | None = None
+            if auto_refresh:
+                scheduler = MacroRefreshScheduler(
+                    manifest=manifest,
+                    macro_dir=macro_dir,
+                )
+                scheduler.start()
+                _log(
+                    "[agent] macro refresh scheduler started "
+                    "(startup + 03:00/15:00 UTC, cross-process refresh.lock)"
+                )
+            else:
+                _log("[agent] macro refresh scheduler disabled (--no-auto-refresh)")
+
             iteration = 0
             stop_path = Path(stop_file) if stop_file else None
             halt_path = Path(ledger_path).parent / "kill-switch.halt"
             try:
                 while True:
                     iteration += 1
+                    if scheduler is not None:
+                        for refresh_result in scheduler.drain_results():
+                            ledger.log_event(
+                                level=(
+                                    "INFO"
+                                    if refresh_result.get("ok")
+                                    else "WARNING"
+                                ),
+                                component="refresh_macro",
+                                event_type="scheduled_refresh_macro",
+                                message=(
+                                    "scheduled macro refresh OK"
+                                    if refresh_result.get("ok")
+                                    else "scheduled macro refresh FAILED"
+                                ),
+                                correlation_id=run_id,
+                                payload=refresh_result,
+                            )
                     if stop_path and stop_path.exists():
                         _log("[agent] stop file detected; exiting")
                         break
@@ -353,6 +387,23 @@ def run_agent_loop(
                 _log(f"[agent] ERROR fatal: {type(exc).__name__}: {exc}")
                 return 1
             finally:
+                if scheduler is not None:
+                    scheduler.stop()
+                    for refresh_result in scheduler.drain_results():
+                        ledger.log_event(
+                            level=(
+                                "INFO" if refresh_result.get("ok") else "WARNING"
+                            ),
+                            component="refresh_macro",
+                            event_type="scheduled_refresh_macro",
+                            message=(
+                                "scheduled macro refresh OK"
+                                if refresh_result.get("ok")
+                                else "scheduled macro refresh FAILED"
+                            ),
+                            correlation_id=run_id,
+                            payload=refresh_result,
+                        )
                 ledger.log_event(
                     level="INFO",
                     component="agent",
