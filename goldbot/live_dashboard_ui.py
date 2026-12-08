@@ -1502,6 +1502,14 @@ byId('startAgentBtn').addEventListener('click', function () {
       alert(err.message);
       return;
     }
+    if (result && result.started === false) {
+      // The running agent keeps the auto-execute setting it was started with.
+      setButtonState('startAgentBtn', 'Running', true);
+      var running = (result.auto_execute === true) ? 'ON'
+                  : (result.auto_execute === false) ? 'OFF' : 'unknown';
+      toast('Agent already running (auto execute ' + running + '). Stop it to change the setting.');
+      return;
+    }
     setButtonState('startAgentBtn', 'Running', true);
     toast('Agent started with auto execute ' + (autoExecute ? 'ON' : 'OFF') + '.');
   });
