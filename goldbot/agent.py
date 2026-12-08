@@ -30,6 +30,14 @@ def _log(message: str) -> None:
     print(message, flush=True)
 
 
+def _event(ledger: Ledger, **kwargs: Any) -> None:
+    """Write a ledger event without letting a logging fault stop the loop."""
+    try:
+        ledger.log_event(**kwargs)
+    except Exception as exc:  # noqa: BLE001 - observability must not halt trading
+        _log(f"[agent] WARN ledger.log_event failed: {type(exc).__name__}: {exc}")
+
+
 def _sync_open_positions(
     feed: MT5DataFeed,
     ledger: Ledger,
@@ -244,6 +252,7 @@ def run_agent_loop(
                 _log("[agent] macro refresh scheduler disabled (--no-auto-refresh)")
 
             iteration = 0
+            iteration_errors = 0
             stop_path = Path(stop_file) if stop_file else None
             halt_path = Path(ledger_path).parent / "kill-switch.halt"
             try:
@@ -345,12 +354,27 @@ def run_agent_loop(
                             )
                             if auto_execute and decision.decision_type == "ENTER_LONG":
                                 positions = active_feed.positions()
+                                skip_reason: str | None = None
                                 if positions:
-                                    _log("[agent] AUTO EXECUTION skipped: open position exists")
+                                    skip_reason = "open position exists"
                                 elif halt_path.exists():
-                                    _log("[agent] AUTO EXECUTION skipped: kill-switch halt flag appeared mid-loop")
+                                    skip_reason = "kill-switch halt flag appeared mid-loop"
                                 elif getattr(risk_state, "max_drawdown_halt", False) or getattr(risk_state, "daily_halt", False):
-                                    _log("[agent] AUTO EXECUTION skipped: risk state halted")
+                                    skip_reason = "risk state halted"
+                                if skip_reason is not None:
+                                    _log(f"[agent] AUTO EXECUTION skipped: {skip_reason}")
+                                    _event(
+                                        ledger,
+                                        level="WARNING",
+                                        component="auto_execute",
+                                        event_type="auto_execute_skipped",
+                                        message=f"auto execution skipped: {skip_reason}",
+                                        correlation_id=decision.decision_id,
+                                        payload={
+                                            "decision_id": decision.decision_id,
+                                            "reason": skip_reason,
+                                        },
+                                    )
                                 else:
                                     _log("[agent] AUTO EXECUTION: running guarded order send (standing)")
                                     try:
@@ -364,18 +388,91 @@ def run_agent_loop(
                                             send=True,
                                             confirm_phrase=None,
                                             authorization_mode="standing",
+                                            bars=bars,
+                                            context_bars=context_bars,
+                                            feed=active_feed,
+                                            ledger=ledger,
                                         )
+                                        blocking_items = [
+                                            item.to_dict()
+                                            for item in auto_result.preflight.items
+                                            if item.status != "PASS"
+                                        ]
                                         if auto_result.sent:
                                             _log(f"[agent] AUTO EXECUTION placed order: {auto_result.send_result}")
+                                            _event(
+                                                ledger,
+                                                level="INFO",
+                                                component="auto_execute",
+                                                event_type="auto_execute_order_sent",
+                                                message="auto execution placed a guarded demo order",
+                                                correlation_id=decision.decision_id,
+                                                payload={
+                                                    "decision_id": decision.decision_id,
+                                                    "send_result": auto_result.send_result,
+                                                },
+                                            )
                                         else:
                                             _log(
                                                 "[agent] AUTO EXECUTION not sent: "
                                                 f"{auto_result.send_result or auto_result.preflight.status}"
                                             )
+                                            _event(
+                                                ledger,
+                                                level="WARNING",
+                                                component="auto_execute",
+                                                event_type="auto_execute_not_sent",
+                                                message=(
+                                                    "auto execution did not send: "
+                                                    f"{auto_result.preflight.status}"
+                                                ),
+                                                correlation_id=decision.decision_id,
+                                                payload={
+                                                    "decision_id": decision.decision_id,
+                                                    "preflight_status": auto_result.preflight.status,
+                                                    "blocking_items": blocking_items,
+                                                    "send_result": auto_result.send_result,
+                                                },
+                                            )
                                     except Exception as exc:  # noqa: BLE001 - keep loop alive
                                         _log(f"[agent] AUTO EXECUTION error: {type(exc).__name__}: {exc}")
+                                        _event(
+                                            ledger,
+                                            level="ERROR",
+                                            component="auto_execute",
+                                            event_type="auto_execute_error",
+                                            message=(
+                                                "auto execution raised: "
+                                                f"{type(exc).__name__}: {exc}"
+                                            ),
+                                            correlation_id=decision.decision_id,
+                                            payload={
+                                                "decision_id": decision.decision_id,
+                                                "error": f"{type(exc).__name__}: {exc}",
+                                            },
+                                        )
                     except Exception as exc:  # noqa: BLE001 - keep the agent alive
+                        iteration_errors += 1
                         _log(f"[agent] ERROR iteration {iteration}: {type(exc).__name__}: {exc}")
+                        if iteration_errors == 1 or iteration_errors % 40 == 0:
+                            _event(
+                                ledger,
+                                level="ERROR",
+                                component="agent",
+                                event_type="agent_iteration_error",
+                                message=(
+                                    f"iteration failed ({iteration_errors} in a row): "
+                                    f"{type(exc).__name__}: {exc}"
+                                ),
+                                correlation_id=run_id,
+                                payload={
+                                    "iteration": iteration,
+                                    "consecutive_errors": iteration_errors,
+                                    "error": f"{type(exc).__name__}: {exc}",
+                                },
+                            )
+                    else:
+                        iteration_errors = 0
 
                     elapsed = time.monotonic() - iteration_start if 'iteration_start' in locals() else 0.0
                     sleep_for = max(0.0, interval_seconds - elapsed)

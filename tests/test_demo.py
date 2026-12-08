@@ -347,6 +347,70 @@ def test_demo_order_sends_only_after_a_clean_preflight(monkeypatch, tmp_path) ->
     assert position["broker_position_ticket"] == 333
 
 
+def test_demo_order_reuses_open_ledger_and_live_feed(monkeypatch, tmp_path) -> None:
+    """Auto-execution must not re-open the ledger or shut down the live feed.
+
+    The agent loop holds the ledger writer lock for its whole run. Opening a
+    second ``Ledger`` raises ``LedgerLockError`` (2026-12-08 frozen auto-execute
+    incident), and closing a second ``MT5DataFeed`` calls ``mt5.shutdown()`` on
+    the agent's connection.
+    """
+    as_of = datetime(2026, 1, 11, 6, 0, tzinfo=timezone.utc)
+    decision = _fake_decision(as_of)
+    manifest, feed = _fake_preflight_inputs(monkeypatch, decision)
+    ledger_path = tmp_path / "demo.sqlite"
+
+    with Ledger(ledger_path) as ledger:
+        result = run_demo_order(
+            manifest=manifest,
+            macro_dir="unused",
+            ledger_path=ledger_path,
+            expected_login=123,
+            broker_utc_offset_minutes=0,
+            broker_offset_confirmed=True,
+            send=True,
+            confirm_phrase=None,
+            authorization_mode="standing",
+            bars=600,
+            context_bars=500,
+            feed=feed,
+            ledger=ledger,
+        )
+        orders = ledger.connection.execute(
+            "SELECT state FROM orders"
+        ).fetchone()
+
+    assert result.sent is True
+    assert orders["state"] == "FILLED"
+    assert feed.closed is False
+
+
+def test_demo_order_rejects_a_different_ledger_path(monkeypatch, tmp_path) -> None:
+    as_of = datetime(2026, 1, 11, 6, 0, tzinfo=timezone.utc)
+    decision = _fake_decision(as_of)
+    manifest, feed = _fake_preflight_inputs(monkeypatch, decision)
+    ledger_path = tmp_path / "demo.sqlite"
+    other_path = tmp_path / "other.sqlite"
+
+    with Ledger(other_path) as ledger:
+        with pytest.raises(ValueError, match="does not match"):
+            run_demo_order(
+                manifest=manifest,
+                macro_dir="unused",
+                ledger_path=ledger_path,
+                expected_login=123,
+                broker_utc_offset_minutes=0,
+                broker_offset_confirmed=True,
+                send=True,
+                confirm_phrase=None,
+                authorization_mode="standing",
+                bars=600,
+                context_bars=500,
+                feed=feed,
+                ledger=ledger,
+            )
+
+
 def test_preflight_calls_order_check_but_never_sends(monkeypatch) -> None:
     start = datetime(2026, 1, 5, tzinfo=timezone.utc)
     m15 = make_synthetic_bars(start_utc=start, count=600)

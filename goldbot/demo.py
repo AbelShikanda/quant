@@ -9,6 +9,7 @@ only after this preflight is clean and the human owner explicitly asks for it.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import time
 from dataclasses import dataclass, field
@@ -240,11 +241,17 @@ def run_demo_preflight(
     expected_login: int | None = None,
     broker_offset_confirmed: bool = False,
     feed: MT5DataFeed | None = None,
+    ledger: Ledger | None = None,
 ) -> DemoPreflightResult:
     """Run a read-only demo preflight and persist the decision when asked.
 
     ``order_check`` is called only when the strategy returns ``ENTER_LONG``.
     ``order_send`` is never called by this function.
+
+    Passing ``ledger`` reuses an already-open writer connection. The agent loop
+    holds the ledger's single-writer lock for its whole run, so auto-execution
+    *must* pass it here; opening a second ``Ledger`` on the same path raises
+    ``LedgerLockError`` (the 2026-12-08 frozen auto-execute incident).
     """
     generated_at = utc_now()
     scope_id = str(manifest.get("scope_id", "unknown"))
@@ -714,6 +721,7 @@ def run_demo_preflight(
                         order_request=order_request,
                         order_check=order_check,
                         started_at=as_of,
+                        ledger=ledger,
                     )
     finally:
         if owns_feed:
@@ -1148,6 +1156,7 @@ def run_demo_order(
     feed: MT5DataFeed | None = None,
     override_blocks: bool = False,
     authorization_mode: str = "phrase_required",
+    ledger: Ledger | None = None,
 ) -> DemoOrderResult:
     """Run preflight and, only with explicit guards, submit one demo order.
 
@@ -1161,6 +1170,11 @@ def run_demo_order(
       demo account only, expected login match, broker UTC offset human-
       confirmed, every preflight PASS, decision ENTER_LONG, no duplicate
       idempotency key.
+
+    ``feed`` and ``ledger`` let the agent loop reuse its live MT5 connection
+    and its already-open writer connection. Re-opening either one is unsafe:
+    a second ``Ledger`` raises ``LedgerLockError`` and closing a second
+    ``MT5DataFeed`` calls ``mt5.shutdown()`` on the agent's connection.
     """
     if authorization_mode not in {"phrase_required", "standing"}:
         raise ValueError(f"unknown authorization_mode: {authorization_mode}")
@@ -1175,6 +1189,11 @@ def run_demo_order(
     if not broker_offset_confirmed:
         raise ValueError(
             "refusing to send: --confirm-broker-offset is required after human calibration"
+        )
+
+    if ledger is not None and Path(ledger.path).resolve() != Path(ledger_path).resolve():
+        raise ValueError(
+            f"open ledger {ledger.path} does not match ledger_path {ledger_path}"
         )
 
     active_feed = feed or MT5DataFeed(
@@ -1210,6 +1229,7 @@ def run_demo_order(
                 expected_login=expected_login,
                 broker_offset_confirmed=broker_offset_confirmed,
                 feed=active_feed,
+                ledger=ledger,
             )
         if not preflight.send_ready:
             return DemoOrderResult(
@@ -1230,7 +1250,11 @@ def run_demo_order(
         request["comment"] = (
             "goldbot DEMO OVERRIDE" if override_blocks else "goldbot demo standard_1k"
         )
-        with Ledger(ledger_path) as ledger:
+        if ledger is None:
+            ledger_cm: Any = Ledger(ledger_path)
+        else:
+            ledger_cm = contextlib.nullcontext(ledger)
+        with ledger_cm as ledger:
             _ensure_decision_persisted(
                 ledger,
                 preflight=preflight,
@@ -1504,6 +1528,7 @@ def _persist_preflight(
     order_request: dict[str, Any] | None,
     order_check: dict[str, Any] | None,
     started_at: datetime,
+    ledger: Ledger | None = None,
 ) -> None:
     run_id = hashlib.sha256(
         f"{scope_id}:{manifest_digest}:{started_at.isoformat()}:demo_preflight".encode(
@@ -1511,8 +1536,12 @@ def _persist_preflight(
         )
     ).hexdigest()[:16]
     status = _overall_status(items, decision)
-    with Ledger(ledger_path) as ledger:
-        ledger.start_run(
+    if ledger is None:
+        ledger_cm: Any = Ledger(ledger_path)
+    else:
+        ledger_cm = contextlib.nullcontext(ledger)
+    with ledger_cm as active_ledger:
+        active_ledger.start_run(
             run_id=run_id,
             scope_id=scope_id,
             manifest_hash=manifest_digest,
@@ -1528,7 +1557,7 @@ def _persist_preflight(
             },
             allow_multiple_runs=True,
         )
-        ledger.record_decision(
+        active_ledger.record_decision(
             decision,
             scope_id=scope_id,
             symbol=str(as_dict(manifest.get("market")).get("symbol", "XAUUSD")),
@@ -1544,7 +1573,7 @@ def _persist_preflight(
                 "order_check": order_check,
             },
         )
-        ledger.log_event(
+        active_ledger.log_event(
             level="INFO",
             component="demo_preflight",
             event_type="demo_preflight",
