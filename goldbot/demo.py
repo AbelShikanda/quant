@@ -699,7 +699,8 @@ def run_demo_preflight(
                                 break
                             if attempt < attempts - 1:
                                 time.sleep(0.5)
-                        check_ok = int(order_check.get("retcode", -1)) == 0
+                        retcode = order_check.get("retcode")
+                        check_ok = retcode is not None and int(retcode) == 0
                         if check_ok:
                             detail = "MT5 order_check accepted the would-be request"
                         elif order_check.get("last_error_code") is not None:
@@ -1117,17 +1118,34 @@ def _build_override_preflight(
         filling_mode=int(symbol.get("filling_mode") or 0) if symbol else 0,
     )
     try:
-        order_check = active_feed.check_order(order_request)
-        retcode = int(order_check.get("retcode", -1))
+        order_check: dict[str, Any] = {}
+        attempts = 3
+        for attempt in range(attempts):
+            order_check = active_feed.check_order(order_request)
+            if order_check.get("retcode") is not None:
+                break
+            if attempt < attempts - 1:
+                time.sleep(0.5)
+        retcode = order_check.get("retcode")
+        check_ok = retcode is not None and int(retcode) == 0
+        if check_ok:
+            detail = "MT5 order_check accepted the override request"
+        elif order_check.get("last_error_code") is not None:
+            detail = (
+                f"MT5 order_check returned no result after {attempts} attempts; "
+                f"last_error=({order_check.get('last_error_code')}, "
+                f"{order_check.get('last_error_message')!r})"
+            )
+        else:
+            detail = (
+                "MT5 order_check rejected the override request: "
+                f"retcode={retcode!r} comment={order_check.get('comment')!r}"
+            )
         _add(
             items,
             "override_order_check",
-            PASS if retcode == 0 else FAIL,
-            (
-                "MT5 order_check accepted the override request"
-                if retcode == 0
-                else f"MT5 order_check rejected the override request: retcode={retcode} comment={order_check.get('comment')!r}"
-            ),
+            PASS if check_ok else FAIL,
+            detail,
             order_check=order_check,
         )
     except Exception as exc:  # noqa: BLE001
