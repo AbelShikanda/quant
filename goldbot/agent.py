@@ -38,6 +38,21 @@ def _event(ledger: Ledger, **kwargs: Any) -> None:
         _log(f"[agent] WARN ledger.log_event failed: {type(exc).__name__}: {exc}")
 
 
+def _ticket_from_position_id(position_id: str | None) -> str:
+    """Extract the broker ticket from either position-id convention.
+
+    ``demo-send`` historically wrote ``broker-position-<ticket>`` while the
+    agent sync writes ``broker-<ticket>``.  Stripping only ``broker-`` turned
+    the legacy id into ``position-<ticket>``, which never matched a broker
+    ticket and was wrongly closed as ``closed_by_broker``.
+    """
+    text = str(position_id or "")
+    for prefix in ("broker-position-", "broker-"):
+        if text.startswith(prefix):
+            return text[len(prefix):]
+    return text
+
+
 def _sync_open_positions(
     feed: MT5DataFeed,
     ledger: Ledger,
@@ -67,7 +82,11 @@ def _sync_open_positions(
             open_tickets[ticket] = position
 
         position_id = f"broker-{ticket}" if ticket else None
-        if position_id and position_id not in open_rows:
+        alias_id = f"broker-position-{ticket}" if ticket else None
+        already_tracked = position_id in open_rows or (
+            alias_id is not None and alias_id in open_rows
+        )
+        if position_id and not already_tracked:
             side = "LONG" if int(position.get("type", 0)) == 0 else "SELL"
             open_price = float(position.get("price_open") or 0.0)
             volume = float(position.get("volume") or 0.0)
@@ -104,7 +123,7 @@ def _sync_open_positions(
 
     broker_tickets = set(open_tickets.keys())
     for position_id, row in list(open_rows.items()):
-        ticket = str((row["position_id"] or "")).replace("broker-", "", 1)
+        ticket = _ticket_from_position_id(row["position_id"])
         if ticket not in broker_tickets:
             tick = feed.symbol_tick()
             price = float(tick.get("bid") or row["open_price"])

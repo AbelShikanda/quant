@@ -1384,7 +1384,7 @@ def run_demo_order(
                         matched.get("time"), broker_utc_offset_minutes
                     ) or submitted_at
                     ledger.record_position(
-                        position_id=f"broker-position-{matched.get('ticket') or decision.decision_id}",
+                        position_id=f"broker-{matched.get('ticket') or decision.decision_id}",
                         symbol=str(request["symbol"]),
                         side="LONG",
                         volume=float(matched.get("volume") or fill_volume),
@@ -1492,9 +1492,7 @@ def run_demo_order(
                         or submitted_at
                     )
                     ledger.record_position(
-                        position_id=(
-                            f"broker-position-{ticket or decision.decision_id}"
-                        ),
+                        position_id=f"broker-{ticket or decision.decision_id}",
                         symbol=str(request["symbol"]),
                         side="LONG",
                         volume=float(position.get("volume") or fill_volume),
