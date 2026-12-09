@@ -684,23 +684,42 @@ def run_demo_preflight(
                         filling_mode=int(symbol.get("filling_mode") or 0),
                     )
                     try:
-                        _t0 = time.perf_counter()
-                        order_check = active_feed.check_order(order_request)
-                        _rtt_ms = round((time.perf_counter() - _t0) * 1000.0, 1)
-                        order_check = dict(order_check or {})
-                        order_check["rtt_ms"] = _rtt_ms
+                        # A transient "no result" (e.g. the broker's daily
+                        # rollover) is worth one or two quick retries before it
+                        # is treated as a hard failure.
+                        order_check: dict[str, Any] = {}
+                        attempts = 3
+                        for attempt in range(attempts):
+                            _t0 = time.perf_counter()
+                            order_check = active_feed.check_order(order_request)
+                            _rtt_ms = round((time.perf_counter() - _t0) * 1000.0, 1)
+                            order_check = dict(order_check or {})
+                            order_check["rtt_ms"] = _rtt_ms
+                            if order_check.get("retcode") is not None:
+                                break
+                            if attempt < attempts - 1:
+                                time.sleep(0.5)
                         check_ok = int(order_check.get("retcode", -1)) == 0
+                        if check_ok:
+                            detail = "MT5 order_check accepted the would-be request"
+                        elif order_check.get("last_error_code") is not None:
+                            detail = (
+                                "MT5 order_check returned no result after "
+                                f"{attempts} attempts; "
+                                f"last_error=({order_check.get('last_error_code')}, "
+                                f"{order_check.get('last_error_message')!r})"
+                            )
+                        else:
+                            detail = (
+                                "MT5 order_check rejected the would-be request: "
+                                f"retcode={order_check.get('retcode')!r} "
+                                f"comment={order_check.get('comment')!r}"
+                            )
                         _add(
                             items,
                             "order_check",
                             PASS if check_ok else FAIL,
-                            (
-                                "MT5 order_check accepted the would-be request"
-                                if check_ok
-                                else "MT5 order_check rejected the would-be request: "
-                                f"retcode={order_check.get('retcode')!r} "
-                                f"comment={order_check.get('comment')!r}"
-                            ),
+                            detail,
                             order_check=order_check,
                         )
                     except Exception as exc:  # noqa: BLE001 - report the check failure

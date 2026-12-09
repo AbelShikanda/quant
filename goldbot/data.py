@@ -599,10 +599,26 @@ class MT5DataFeed:
         return [_mt5_record_to_dict(item) for item in (raw or [])]
 
     def check_order(self, request: dict[str, Any]) -> dict[str, Any]:
-        """Run MT5's order check without submitting anything."""
+        """Run MT5's order check without submitting anything.
+
+        When the terminal returns no result (a connection/rollover hiccup, not a
+        structured rejection) ``last_error()`` is captured and surfaced instead
+        of a bare ``retcode=None`` so a failure can be diagnosed rather than
+        guessed at.
+        """
         if self._mt5 is None:
             raise DataError("MT5DataFeed.connect() must be called first")
-        return _mt5_record_to_dict(self._mt5.order_check(request))
+        raw = self._mt5.order_check(request)
+        if raw is None:
+            code, message = self._mt5.last_error()
+            return {
+                "retcode": None,
+                "comment": None,
+                "no_result": True,
+                "last_error_code": code,
+                "last_error_message": message,
+            }
+        return _mt5_record_to_dict(raw)
 
     def history_deals_get(self, since: int, until: float) -> list[dict[str, Any]]:
         if self._mt5 is None:
