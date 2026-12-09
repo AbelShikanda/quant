@@ -429,24 +429,62 @@ class DuckDBBarStore:
         self.connection.close()
 
 
+def detect_broker_utc_offset_minutes(
+    *,
+    server_now_utc: datetime,
+    true_now_utc: datetime,
+    round_minutes: int = 15,
+    max_abs_minutes: int = 14 * 60,
+) -> int | None:
+    """Infer the broker's UTC offset from its own clock versus true UTC.
+
+    MT5 reports bar/tick times as *broker wall time* expressed as an epoch.
+    Comparing a fresh broker timestamp with true UTC yields the offset.  Because
+    the server clock itself shifts at DST transitions, this follows the broker's
+    DST rules automatically instead of a hand-encoded value that drifts by an
+    hour twice a year.
+
+    Returns ``None`` when the implied offset is implausible (a stale tick from a
+    closed market, a clock error), so a caller keeps its last known offset
+    rather than snapping to a bogus one.
+    """
+    delta_minutes = (
+        ensure_utc(server_now_utc) - ensure_utc(true_now_utc)
+    ).total_seconds() / 60.0
+    if delta_minutes < -13 * 60 or delta_minutes > 14 * 60:
+        return None
+    step = max(1, int(round_minutes))
+    rounded = int(round(delta_minutes / step)) * step
+    return max(-max_abs_minutes, min(max_abs_minutes, rounded))
+
+
 class MT5DataFeed:
     """Headless MT5 OHLCV puller.
 
     ``broker_utc_offset_minutes`` is the broker's offset from UTC.  For example,
     a server on UTC+2 uses ``120``; the raw MT5 timestamp is treated as server
-    wall time and the offset is subtracted to get UTC.  The default is 0 and the
-    caller must calibrate it for live use.
+    wall time and the offset is subtracted to get UTC.  Pass an explicit int to
+    pin the offset, or ``None`` to auto-detect it from the live server clock
+    (recommended: it tracks DST without manual edits).  Auto mode re-checks at
+    connect and periodically while fetching, so a long-running agent stays
+    aligned across a DST change.
     """
 
     _TIMEFRAMES = {"M15": "TIMEFRAME_M15", "H4": "TIMEFRAME_H4"}
+    _AUTO_RECHECK = timedelta(minutes=30)
 
     def __init__(
         self,
         symbol: str = "XAUUSD",
-        broker_utc_offset_minutes: int = 0,
+        broker_utc_offset_minutes: int | None = None,
     ) -> None:
         self.symbol = symbol
-        self.broker_utc_offset_minutes = broker_utc_offset_minutes
+        self.broker_offset_auto = broker_utc_offset_minutes is None
+        self.broker_utc_offset_minutes = (
+            0 if broker_utc_offset_minutes is None else int(broker_utc_offset_minutes)
+        )
+        self.broker_offset_source = "auto" if self.broker_offset_auto else "manual"
+        self._last_offset_check_utc: datetime | None = None
         self._mt5: Any = None
 
     def connect(self) -> dict[str, Any]:
@@ -458,12 +496,45 @@ class MT5DataFeed:
             raise DataError(f"MT5 initialize failed: ({code}, {message!r})")
         if not mt5.symbol_select(self.symbol, True):
             raise DataError(f"MT5 symbol_select failed for {self.symbol}")
+        self._refresh_auto_offset(force=True)
         account = mt5.account_info()
         return account._asdict() if account else {}
+
+    def _refresh_auto_offset(self, *, force: bool = False) -> None:
+        """Re-detect the broker offset from the live server clock (auto mode).
+
+        Detection is skipped for manually pinned offsets, throttled to once per
+        ``_AUTO_RECHECK``, and ignored when the implied offset is implausible
+        (e.g. a stale weekend tick), so a bad sample never corrupts the mapping.
+        """
+        if not self.broker_offset_auto or self._mt5 is None:
+            return
+        now = datetime.now(timezone.utc)
+        if (
+            not force
+            and self._last_offset_check_utc is not None
+            and (now - self._last_offset_check_utc) < self._AUTO_RECHECK
+        ):
+            return
+        try:
+            tick = self._mt5.symbol_info_tick(self.symbol)
+            server_epoch = int(getattr(tick, "time", 0) or 0)
+        except Exception:  # noqa: BLE001 - detection must never stop a fetch
+            return
+        if server_epoch <= 0:
+            return
+        server_now = datetime.fromtimestamp(server_epoch, tz=timezone.utc)
+        detected = detect_broker_utc_offset_minutes(
+            server_now_utc=server_now, true_now_utc=now
+        )
+        self._last_offset_check_utc = now
+        if detected is not None:
+            self.broker_utc_offset_minutes = detected
 
     def fetch_bars(self, timeframe: str, count: int = 500) -> list[Bar]:
         if self._mt5 is None:
             raise DataError("MT5DataFeed.connect() must be called first")
+        self._refresh_auto_offset()
         key = self._TIMEFRAMES.get(timeframe.upper())
         if key is None:
             raise DataError(f"unsupported MT5 timeframe: {timeframe}")
