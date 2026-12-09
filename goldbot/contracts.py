@@ -269,6 +269,7 @@ class Trade:
     pnl: float = 0.0
     mae: float = 0.0
     mfe: float = 0.0
+    swap: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return to_jsonable(self)

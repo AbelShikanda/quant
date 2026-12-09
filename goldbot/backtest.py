@@ -8,9 +8,11 @@ costs.  It is intentionally small; walk-forward and OOS splitting are M3 work.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 from .contracts import (
@@ -79,6 +81,8 @@ class BacktestRunner:
         record_decisions: bool = True,
         entry_start_utc: datetime | None = None,
         entry_end_utc: datetime | None = None,
+        broker_specs_path: str | Path | None = None,
+        broker_utc_offset_minutes: int = 0,
     ) -> None:
         self.manifest = manifest
         self.strategy = StrategyEngine(manifest)
@@ -105,6 +109,29 @@ class BacktestRunner:
         self.slippage_points = float(backtest_config.get("slippage_points", 0.0))
         self.contract_size_oz = float(
             as_dict(as_dict(manifest.get("strategy")).get("sizing")).get("contract_size_oz", 100.0)
+        )
+        # Overnight financing.  The manifest already declares the policy
+        # (`backtest.costs.swap`); the rate is a broker fact taken from the
+        # captured symbol spec so backtested costs match the venue.  Rollover
+        # nights are counted at broker midnight; the offset is passed in by the
+        # caller (0 = treat bar times as already-UTC midnight boundaries).
+        self.broker_utc_offset_minutes = int(broker_utc_offset_minutes)
+        # `strategy.backtest` carries point/cost values; the declared cost policy
+        # lives in the top-level `backtest.costs` section of the manifest.
+        scope_backtest = as_dict(manifest.get("backtest"))
+        self.swap_usd_per_lot_per_night = self._resolve_swap_rate(
+            backtest_config, broker_specs_path, scope_backtest
+        )
+        self.swap_triple_weekday = int(
+            backtest_config.get(
+                "swap_triple_weekday", scope_backtest.get("swap_triple_weekday", 2)
+            )
+        )
+        self.swap_triple_multiplier = float(
+            backtest_config.get(
+                "swap_triple_multiplier",
+                scope_backtest.get("swap_triple_multiplier", 3.0),
+            )
         )
 
     def run(self) -> BacktestResult:
@@ -323,7 +350,8 @@ class BacktestRunner:
     ) -> Trade:
         gross = (exit_price - position.open_price) * position.volume * self.contract_size_oz
         commission = position.volume * self.commission_per_lot * 2.0
-        pnl = gross - commission
+        swap = self._swap_cost(position, exit_time)
+        pnl = gross - commission + swap
         return Trade(
             trade_id=position.position_id,
             side=position.side,
@@ -336,7 +364,115 @@ class BacktestRunner:
             pnl=pnl,
             mae=trade_mae,
             mfe=trade_mfe,
+            swap=swap,
         )
+
+    @staticmethod
+    def _load_broker_specs(broker_specs_path: str | Path | None) -> dict[str, Any]:
+        candidate = (
+            Path(broker_specs_path)
+            if broker_specs_path is not None
+            else Path(__file__).resolve().parent.parent / "reports" / "broker_specs.json"
+        )
+        try:
+            if candidate.exists():
+                data = json.loads(candidate.read_text(encoding="utf-8"))
+                return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+        return {}
+
+    def _resolve_swap_rate(
+        self,
+        backtest_config: dict[str, Any],
+        broker_specs_path: str | Path | None,
+        scope_backtest: dict[str, Any] | None = None,
+    ) -> float:
+        """Signed account-currency swap per lot per rolled-over night.
+
+        Returns 0.0 when the manifest policy says swap is not modelled, so the
+        backtester never invents a financing cost the scope did not declare.
+        The policy may live under ``strategy.backtest.costs`` or the top-level
+        ``backtest.costs`` section; both are honoured.
+        """
+        configs = [backtest_config, as_dict(scope_backtest)]
+        policy: Any = None
+        for config in configs:
+            costs = as_dict(config.get("costs"))
+            if costs.get("swap") is not None:
+                policy = costs.get("swap")
+                break
+        if policy is None:
+            for config in configs:
+                if config.get("swap") is not None:
+                    policy = config.get("swap")
+                    break
+        if not isinstance(policy, str) or policy.strip().lower() in {
+            "",
+            "none",
+            "off",
+            "disabled",
+            "not_modeled",
+            "no",
+        }:
+            return 0.0
+        for config in configs:
+            explicit = config.get("swap_long_per_lot_per_night")
+            if explicit is not None:
+                try:
+                    return float(explicit)
+                except (TypeError, ValueError):
+                    return 0.0
+        specs = self._load_broker_specs(broker_specs_path)
+        if not specs:
+            return 0.0
+        try:
+            swap_long = float(specs.get("swap_long", 0.0) or 0.0)
+            mode = int(specs.get("swap_mode", 0) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+        if mode == 1:  # points
+            point = float(specs.get("point", 0.01) or 0.01)
+            tick_size = float(specs.get("trade_tick_size", point) or point)
+            tick_value = float(specs.get("trade_tick_value", 0.0) or 0.0)
+            if tick_size <= 0.0:
+                return 0.0
+            return swap_long * (point / tick_size) * tick_value
+        if mode in (2, 3, 4):  # base / margin / deposit currency per lot
+            return swap_long
+        return 0.0
+
+    def _swap_cost(self, position: PositionState, exit_time: datetime) -> float:
+        rate = self.swap_usd_per_lot_per_night
+        if rate == 0.0 or position.open_time_utc is None:
+            return 0.0
+        volume = float(position.volume or 0.0)
+        if volume <= 0.0:
+            return 0.0
+        entry = ensure_utc(position.open_time_utc)
+        exit_at = ensure_utc(exit_time)
+        if exit_at <= entry:
+            return 0.0
+        offset = timedelta(minutes=self.broker_utc_offset_minutes)
+        entry_broker = entry + offset
+        exit_broker = exit_at + offset
+        # A swap is charged at each broker midnight strictly after entry and up
+        # to and including exit.  Standard triples roll over on Wednesdays.
+        midnight = entry_broker.replace(hour=0, minute=0, second=0, microsecond=0)
+        if midnight <= entry_broker:
+            midnight += timedelta(days=1)
+        multiplier = 0.0
+        cursor = midnight
+        while cursor <= exit_broker:
+            multiplier += (
+                self.swap_triple_multiplier
+                if cursor.weekday() == self.swap_triple_weekday
+                else 1.0
+            )
+            cursor += timedelta(days=1)
+        if multiplier == 0.0:
+            return 0.0
+        return multiplier * rate * volume
 
 
 def _timeframe_minutes(timeframe: str) -> int:
