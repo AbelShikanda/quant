@@ -127,7 +127,7 @@ def run_agent_loop(
     manifest: dict[str, Any],
     macro_dir: str | Path,
     ledger_path: str | Path,
-    broker_utc_offset_minutes: int = 120,
+    broker_utc_offset_minutes: int | None = None,
     bars: int = 1600,
     context_bars: int = 500,
     interval_seconds: float = 15.0,
@@ -298,13 +298,23 @@ def run_agent_loop(
 
                         m15 = BarSeries(active_feed.fetch_bars("M15", bars), "M15")
                         h4 = BarSeries(active_feed.fetch_bars("H4", context_bars), "H4")
+                        # Follow the feed's (possibly auto-detected) offset every
+                        # iteration so bar times, position sync and the order
+                        # preflight stay consistent across a DST change.
+                        effective_offset = int(
+                            getattr(
+                                active_feed,
+                                "broker_utc_offset_minutes",
+                                broker_utc_offset_minutes or 0,
+                            )
+                        )
                         macro_store = load_macro_directory(macro_dir)
                         tick = active_feed.symbol_tick()
-                        _sync_open_positions(active_feed, ledger, scope_id, execution_minutes, broker_utc_offset_minutes)
+                        _sync_open_positions(active_feed, ledger, scope_id, execution_minutes, effective_offset)
                         latest_bar = _latest_closed_bar(
                             m15,
                             tick=tick,
-                            broker_utc_offset_minutes=broker_utc_offset_minutes,
+                            broker_utc_offset_minutes=effective_offset,
                             execution_minutes=execution_minutes,
                         )
                         if latest_bar is None:
@@ -383,7 +393,7 @@ def run_agent_loop(
                                             macro_dir=macro_dir,
                                             ledger_path=ledger_path,
                                             expected_login=int(expected_login if expected_login is not None else account.get("login") or 0),
-                                            broker_utc_offset_minutes=broker_utc_offset_minutes,
+                                            broker_utc_offset_minutes=effective_offset,
                                             broker_offset_confirmed=True,
                                             send=True,
                                             confirm_phrase=None,

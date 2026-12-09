@@ -1821,7 +1821,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="local macro CSV/XLSX directory (real data required)",
     )
     agent_cmd.add_argument("--ledger", default="reports/agent.ledger.sqlite", help="SQLite ledger for the agent")
-    agent_cmd.add_argument("--broker-utc-offset-minutes", type=int, default=120, help="broker server offset from UTC")
+    agent_cmd.add_argument(
+        "--broker-utc-offset-minutes",
+        type=int,
+        default=None,
+        help="pin the broker UTC offset; omit to auto-detect it from the live server clock (DST-safe)",
+    )
     agent_cmd.add_argument("--bars", type=int, default=1600, help="M15 bars to load")
     agent_cmd.add_argument("--context-bars", type=int, default=500, help="H4 bars to load")
     agent_cmd.add_argument("--interval-seconds", type=float, default=15.0, help="seconds between agent evaluations")
