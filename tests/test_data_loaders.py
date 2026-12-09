@@ -59,6 +59,24 @@ def test_macro_directory_prefers_alfred_vintage(tmp_path) -> None:
     assert series[0].value == 2.10
 
 
+def test_macro_directory_ignores_bare_alfred_snapshot(tmp_path) -> None:
+    # A bare two-column ALFRED download stamps every row with the download
+    # date, hiding the whole history.  The loader must keep the FRED
+    # per-observation basis instead of the snapshot.
+    (tmp_path / "DFII10.csv").write_text(
+        "observation_date,DFII10\n2026-01-02,2.10\n2026-01-05,2.15\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "ALFRED_DFII10.csv").write_text(
+        "observation_date,DFII10_20261208\n2026-01-02,2.10\n2026-01-05,2.15\n",
+        encoding="utf-8",
+    )
+    store = load_macro_directory(tmp_path)
+    series = store.series("DFII10", datetime(2026, 1, 10, tzinfo=timezone.utc))
+    assert [item.value for item in series] == [2.10, 2.15]
+    assert all(item.source_id == "fred_dfii10" for item in series)
+
+
 def test_treasury_real_yield_csv() -> None:
     observations = load_treasury_real_yield_csv(
         "Date,10 YR\n01/02/2026,2.10\n01/05/2026,2.15\n"

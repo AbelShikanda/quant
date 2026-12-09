@@ -999,19 +999,45 @@ def load_cot_zip(
     return load_cot_csv(text, series_id=series_id, source_id=source_id)
 
 
+_ALFRED_KNOWLEDGE_COLUMNS = ("realtime_start", "vintage_date", "knowledge_time")
+
+
+def _alfred_is_historical_basis(text: str, series_id: str) -> bool:
+    """True when an ALFRED CSV carries a real point-in-time knowledge column.
+
+    A genuine vintage download exposes ``realtime_start`` / ``vintage_date`` /
+    ``knowledge_time`` per row, so every revision keeps its true release time.
+    A bare ``observation_date,SERIES_<vintage>`` download is only the *latest
+    snapshot*: it stamps every observation with the download date, which hides
+    the entire history from any earlier as-of and silently breaks historical
+    backtests.  Such a snapshot must never override the FRED per-observation
+    basis.
+    """
+    first = ""
+    for line in text.lstrip("\ufeff").splitlines():
+        if line.strip():
+            first = line
+            break
+    fields = {part.strip().lower() for part in first.split(",")}
+    return any(name in fields for name in _ALFRED_KNOWLEDGE_COLUMNS)
+
+
 def load_macro_directory(path: str | Path) -> PointInTimeStore:
     """Load a small local macro directory.
 
     Recognised files: ``DFII10.csv``, ``DTWEXBGS.csv``, ``T10YIE.csv``,
     their ALFRED vintage equivalents (``ALFRED_DFII10.csv``, etc.),
     ``TREASURY_REAL_YIELD.csv`` (fallback only), ``GLD.xlsx``, ``COT.csv``,
-    ``COT.zip``, ``GVZ.csv``.  When an ALFRED vintage file is present it takes
-    precedence over the latest-revision FRED file for the same series, so a
-    backtest cannot accidentally use a later revision.  When both COT files
-    exist, the one with the newest observation wins, so refreshing only the
-    ZIP cannot leave a stale CSV in force.  Missing files are simply absent;
-    the fundamental engine reports them as missing/stale rather than filling
-    them silently.
+    ``COT.zip``, ``GVZ.csv``.  A genuine per-vintage ALFRED file (one that
+    carries a ``realtime_start``-style knowledge column) takes precedence over
+    the latest-revision FRED file, so a backtest cannot use a later revision.
+    A bare two-column ALFRED *snapshot* does not carry per-observation
+    knowledge and would hide the whole history, so it is ignored in favour of
+    the FRED series whenever FRED is present.  When both COT files exist, the
+    one with the newest observation wins, so refreshing only the ZIP cannot
+    leave a stale CSV in force.  Missing files are simply absent; the
+    fundamental engine reports them as missing/stale rather than filling them
+    silently.
     """
     root = Path(path)
     store = PointInTimeStore()
@@ -1023,20 +1049,40 @@ def load_macro_directory(path: str | Path) -> PointInTimeStore:
     for series_id, (fred_name, alfred_name, fred_source, alfred_source) in fred_files.items():
         alfred_path = root / alfred_name
         fred_path = root / fred_name
-        if alfred_path.exists():
+        alfred_text = (
+            alfred_path.read_text(encoding="utf-8") if alfred_path.exists() else None
+        )
+        if alfred_text is not None and _alfred_is_historical_basis(alfred_text, series_id):
+            # A genuine per-vintage file: each revision keeps its release time.
             store.add_many(
                 load_fred_csv(
-                    alfred_path.read_text(encoding="utf-8"),
+                    alfred_text,
                     series_id=series_id,
                     source_id=alfred_source,
                 )
             )
         elif fred_path.exists():
+            # The FRED latest-revision file still records a conservative
+            # per-observation knowledge time (observation + release lag), so it
+            # stays visible across historical as-of dates.  Prefer it over a
+            # bare ALFRED snapshot, which would collapse all knowledge to the
+            # download date and hide the series before that date.
             store.add_many(
                 load_fred_csv(
                     fred_path.read_text(encoding="utf-8"),
                     series_id=series_id,
                     source_id=fred_source,
+                )
+            )
+        elif alfred_text is not None:
+            # No FRED series on disk: fall back to the ALFRED snapshot.  It is
+            # latest-only, so it only works for as-of dates at or after its
+            # download date, but we load it rather than drop the series.
+            store.add_many(
+                load_fred_csv(
+                    alfred_text,
+                    series_id=series_id,
+                    source_id=alfred_source,
                 )
             )
         elif series_id == "DFII10":
