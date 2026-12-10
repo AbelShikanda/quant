@@ -199,6 +199,11 @@ def _choose_filling(filling_mode: int) -> tuple[int, str]:
     return 2, "RETURN"
 
 
+# MT5 rejects order comments longer than ~30 characters with
+# last_error(-2, 'Invalid "comment" argument'); order_check then returns None.
+_MAX_ORDER_COMMENT = 30
+
+
 def _order_request(
     *,
     symbol: str,
@@ -222,7 +227,7 @@ def _order_request(
         "tp": float(take_profit),
         "deviation": int(deviation_points),
         "magic": int(magic),
-        "comment": comment,
+        "comment": str(comment)[:_MAX_ORDER_COMMENT],
         "type_time": 0,  # ORDER_TIME_GTC
         "type_filling": filling,
     }
@@ -680,7 +685,7 @@ def run_demo_preflight(
                         take_profit=take_profit,
                         deviation_points=deviation_points,
                         magic=magic,
-                        comment="goldbot demo preflight; no order sent",
+                        comment="goldbot preflight",
                         filling_mode=int(symbol.get("filling_mode") or 0),
                     )
                     try:
