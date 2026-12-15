@@ -1,91 +1,61 @@
-# Prompt checklist audit and remaining TODO
+# Quantment prompt checklist audit and remaining TODO
 
-Date: 2026-12-15. This audit is based on the repository docs (`docs/architecture/implementation_plan.md`,
-`docs/ui/proposed_information_architecture.md`, `docs/deployment/pwa_install.md`, `README.md`) and the
-current code. The exact original prompt text is **not** stored in the repo, so item-by-item wording
-must be reconciled once the owner resends it. Evidence labels: CONFIRMED / PARTIAL / NOT DONE /
-UNVERIFIED.
+Source: owner-supplied prompt `QUANTMENT — COMPREHENSIVE PLATFORM EVOLUTION` (2026-12-15).
+Status labels: **DONE** (code + tests/evidence), **PARTIAL** (some implementation exists,
+items missing), **TODO** (not implemented), **UNVERIFIED** (needs live/browser/owner check).
 
-## Done (confirmed in repo)
+## Prompt section audit
 
-- [x] Deterministic XAUUSD core unchanged; frozen execution/risk surface hash-pinned 17/17
-  (`tests/test_boundaries.py`, `docs/evidence/phase11/frozen_hashes.txt`).
-- [x] Version registry `config/version.yaml`, `/api/v1` envelope, system versions/services, market
-  snapshot provider (`goldbot/version.py`, `api_v1.py`, `snapshot.py`).
-- [x] Advisory intelligence gateway/store/worker/loopback server, predictions, policy registry,
-  research engine, governance (`goldbot/intelligence`, `prediction`, `policies`, `research`,
-  `governance.py`).
-- [x] Live dashboard `/`, feedback `/feedback`, settings `/settings`, operations `/operations`;
-  SSE + polling fallback; loopback-only read-only SQLite ledger access.
-- [x] Settings UI for AI integration: provider, base URL, model, write-only API key, timeout,
-  retries, daily budget; `/api/v1/ai/settings`; key stored in gitignored
-  `data/dashboard/ai_settings.json`, never returned or rendered; env vars override saved values.
-- [x] OpenCode Go configured locally: `https://opencode.ai/inference/openai/v1` +
-  `deepseek-v4.1-flash` (connectivity test returned HTTP 402 Payment Required — likely account/
-  credit entitlement; see TODO).
-- [x] Modern dashboard presentation pass 1: sidebar navigation, glass sticky header, hero KPI strip
-  (decision/equity/daily P&L/positions/AI/session), card surface system, hierarchy/typography,
-  mobile bottom navigation and responsive collapse. All values sourced from persisted state only.
-- [x] PWA: manifest, icons, service worker shell-only cache with sensitive-path denylist, `/offline`,
-  favicon, install/update UX, local HTTPS/token proxy docs.
-- [x] Sanitized static Pages preview + verifier + Actions workflow; live at
-  https://abelshikanda.github.io/quant/ and verified `version.json` 0.3.1.
-- [x] Automatic conventional-commit semantic release workflow (`.github/workflows/release.yml`,
-  `tools/semantic_release.py`); live releases `v0.3.0`, `v0.3.1`.
-- [x] Server-side `/api/agent/execute` precondition + request-body cap; local synthetic
-  failure-independence drills and performance measurements.
-- [x] §27 phase reports and evidence pack under `docs/evidence/`.
-- [x] Test suite green at last full run: 321 passed, exit 0 (before the presentation pass; targeted
-  tests re-run for UI/settings).
+| Prompt section | Status | Done | Remaining TODO |
+|---|---|---|---|
+| §0 Primary objective | PARTIAL | Deterministic core retained; AI/research/policy/API/PWA/Pages/versioning layers added | Full UI/presentation parity and 12A configuration breadth |
+| §1 Preservation / execution boundary / AI independence | DONE | Frozen surface 17/17 hash-pinned; AI optional; gateway fail-closed; boundary tests | Live fault drills remain owner-run |
+| §2 Phase 0 reconnaissance docs | DONE | All required docs under `docs/architecture`, `docs/ui`, `docs/deployment`, `docs/versioning` | — |
+| §3 Target architecture | PARTIAL | Deterministic core, `goldbot/intelligence`, `goldbot/research`, `goldbot/policies`, gateway, local SQLite stores | Parquet/DuckDB analytical pipeline, continuous scheduler, full policy lifecycle/auto-promotion within limits |
+| §4 AI optional + status model | PARTIAL | Gateway disabled/budget/circuit/timeout; honest statuses in UI | Full 12-state model (LOCAL_MODEL_AVAILABLE, READY, RATE_LIMITED, TOKEN_EXHAUSTED, MODEL_UNAVAILABLE, INVALID_RESPONSE, TIMEOUT, DEGRADED) and incident recording |
+| §5 Learning/research/adaptation | PARTIAL | Research engine analyses (feature/regime/importance/walk-forward), shadow policy evaluation, audit | 6-hour scheduler, event triggers, full research agent suite, auto promotion/monitoring/rollback workflow, robustness suite |
+| §6 UI evolution / design system / orb / 11 nav | PARTIAL | Modern shell pass 1: persistent collapsible sidebar, hero KPI strip, glass surfaces, mobile bottom nav, enhanced orb layers | Full 11-route IA; pipeline nodes Intelligence+Prediction; 9 orb states + cycle progress; visual QA/screenshots; design token/CSP/static asset extraction |
+| §7 Live dashboard IA | PARTIAL | Header controls, hero metrics, deterministic panels, AI/prediction/policy cards, chart, positions, terminal | Header version/build/pills/last update; richer market overview (bid/ask/spread/H1/D1/session/news); decision anatomy AI context; chart overlays; position thesis monitoring |
+| §8 Market Intelligence page | TODO | Snapshot + intelligence cards on `/` | Dedicated `/intelligence` page with macro/yields/USD/ETF/COT/calendar/news/regime/timeframe/cross-market/volatility sections + provenance |
+| §9 Predictions page | TODO | Prediction API + summary card | Dedicated `/predictions` workspace with horizons/scenarios/distributions/calibration/history |
+| §10 Research Laboratory UI | TODO | Research API + summary card | Dedicated `/research` UI with agents/hypotheses/experiments/history |
+| §11 Adaptive Policies page | TODO | Policy API + summary card | Dedicated `/policies` UI with lifecycle/history/before-after/rollback/immutable parameters |
+| §12 AI & Models + §12A full configuration | PARTIAL | `/settings` AI card with provider, base URL, model, write-only key, timeout, retries, daily budget, **Test AI Connection** button; `/operations` sanitized gateway; OpenCode Go settings stored; audit of current state in UI | Multi-provider management, multiple configs, per-task routing, preferred/secondary/local fallbacks, local model discovery, usage/token/cost tracking, global + subordinate AI toggles, config versioning/audit/export-import, provider health checks, model catalogue, full 12A tabbed experience |
+| §12B AI configuration acceptance tests | PARTIAL | Key masking/no frontend exposure tests; test-connection outcome tests; config persistence validation | Tests for routing, fallback identity audit, budget exhaustion UI, local inference offline, config version history, export excludes secrets |
+| §13 Performance & analytics | TODO | Static report dashboard preserved; equity curve in live state | Win rate/profit factor/expectancy/Sharpe/Sortino/regime/session/calibration/agreement analytics UI |
+| §14 System Operations & audit | PARTIAL | `/operations` read-only deployment/governance/policy/service status | Full health/incidents/restart/audit trail/workflow history/last cycle/prediction/research backlog |
+| §15 PWA & mobile | PARTIAL | Manifest/icons/SW sensitive-path denylist/offline/install+update UX/bottom nav/token HTTPS proxy | Real-device/Lighthouse checks; card-ified tables; dedicated mobile layouts; full offline shell polish; local-CA test |
+| §16 Desktop application identity | PARTIAL | Quantment brand in UI/manifest (`Quantment Gold Bot`), PWA icons, launcher docs | Audit/rename actual desktop shortcut + launcher strings if still legacy; exact manifest `name: Quantment` decision; new SVG gold-ingot icon |
+| §17 Semantic versioning | PARTIAL/DONE | `config/version.yaml`, version API, auto semantic release workflow, live tags v0.3.0–v0.4.0 | Compatibility checks/rollback bundles; `frontend_build` stamped hash; version metadata in header/report/audit |
+| §18 GitHub Pages + automation | PARTIAL/DONE | `github-pages.yml` build→verify→artifact→deploy live at https://abelshikanda.github.io/quant/; sanitizer/verifier; auto dispatch from release | Operations UI workflow history/last deployment from real API; authenticated Pages API metadata; `pages.url` still null in registry |
+| §19 Feedback & issues | PARTIAL | Separate SQLite feedback preserved, restyled, sidebar on `/feedback` | Add categories AI Intelligence, Predictions, Research, Adaptive Policy, PWA, UI/UX, Versioning, Deployment |
+| §20 Storage | PARTIAL | SQLite separate stores, migrations, atomic writes, UTC timestamps | Parquet/DuckDB analytical layer, backup procedure/verification, FK/index audit |
+| §21 API/data contracts | PARTIAL | `/api/v1/system/versions|services`, snapshot, intelligence, predictions, policies, research, governance, deployment, ai settings/test | Missing suggested POST/evaluate/generate/monitor/research-events/incidents/health endpoints and full correlation/schema rejection contract |
+| §22 UI/backend integrity | PARTIAL | Honest PENDING/UNAVAILABLE/NOT_CONFIGURED states; no fabricated hero values | Explicit UI→API→DB→calculations mapping doc; freshness per component |
+| §23 Security/safety | PARTIAL | Loopback-only server, same-origin JSON checks, key server-side, CSP, SW denylist, public verifier | Auth for LAN proxy/private endpoints, local secret-store/encryption decision, prompt-injection review/audit |
+| §24 Phases 0–11 | PARTIAL | All phases have implementation commits/evidence | Full Phase 8 UI deliverables, Phase 10 Operations visibility, Phase 11 live drills/browser/perf validation |
+| §25 Testing | PARTIAL | 321+ tests including boundaries, AI faults, predictions, policies, research, PWA, Pages, settings/health; 56 targeted after latest UI/health work | Real browser/mobile tests, routing/fallback tests, more deterministic-continuity end-to-end fault drills |
+| §26 Design quality/acceptance | PARTIAL | Dark premium theme, sidebar/hero, orb enhancement, honest states, responsive CSS | Screenshot-driven polish, all pages consistent, complete visual QA, avoid legacy clutter |
+| §27 Phase completion report | DONE | `docs/evidence/phase-reports.md`, evidence pack | Update phases after remaining work |
+| §28 Final acceptance | NOT MET | Core deterministic + AI advisory independence + settings + releases + live Pages | §8–§14, §12A completeness, real-device/live validation, promotion gates |
 
-## TODO — remaining prompt/plan items
+## Immediate completed follow-ups (this pass)
 
-### A. Prompt reconciliation (blocked on exact list)
-- [ ] Owner resend of the original prompt; audit every requested screen, label, visual motif,
-  state and interaction line-by-line and update this file.
-- [ ] Align design specifics from the resend: exact logo/icon motif (planned angular gold ingot +
-  candlestick/probability edge SVG + `.ico`), 9-state orb wording/animation, exact section names,
-  colours/typography constraints.
+- [x] **Test AI Connection** button on `/settings` + `POST /api/v1/ai/test-connection` (harmless structured-output request, bounded timeout, maps auth/rate/timeout/unavailable/model/unsupported outcomes, persists last test status/timestamp without secrets). Live OpenCode Go test currently returns **HTTP 402 Payment Required → PROVIDER_UNAVAILABLE**; deterministic engine unaffected.
+- [x] **Persistent collapsible sidebar** on `/`, `/settings`, `/operations`, `/feedback` with localStorage state, toggle button, icon rail when collapsed; mobile bottom nav remains.
+- [x] Sidebar hidden on narrow screens; desktop content reflows when collapsed (76px rail vs 232px expanded).
 
-### B. Presentation / UI architecture (plan Phase 8 M1–M8)
-- [ ] M1: extract `_CSS`/`_APP_JS` to `goldbot/web/` static files served at content-hashed
-  `/static/<name>` with `Cache-Control: immutable`; tighten CSP to `script-src 'self'` (remove
-  `unsafe-inline`), set `frontend_build` hash in `config/version.yaml`.
-- [ ] M3/M5/M6: full 11-section IA routes (`/live` alias, `/intelligence`, `/predictions`,
-  `/research`, `/policies`, `/ai`, `/performance`, `/operations`, `/settings`, `/feedback`,
-  overview `/`) — currently consolidated on `/` plus `/settings`, `/operations`, `/feedback`.
-- [ ] M4: header version + build id, instrument + DEMO badge, three service pills
-  (Trading / Intelligence / Research), last-update time (partially present in panels).
-- [ ] M2: single shared state primitive component (`LOADING|EMPTY|STALE|UNAVAILABLE|NOT CONFIGURED|
-  PENDING|NOT YET EVALUATED|ERROR`) with icon, reason, tooltip across every panel.
-- [ ] M8: orb 9 brief states + cycle progress from last decision vs bar time; verify no invented
-  animation when data absent.
-- [ ] Mobile tables → definition-list cards; verify no horizontal scroll at 360 px and 200% zoom;
-  keyboard traversal and reduced-motion review in a real browser.
-- [ ] Visual polish pass 2: inspect actual rendered screenshots at desktop/mobile, refine density,
-  contrast, spacing, chart/terminal readability.
-- [ ] Route-table snapshot test proving existing endpoint methods unchanged (additions only).
+## Prioritized next TODO (presentation-first order)
 
-### C. AI integration / OpenCode Go
-- [ ] Fix HTTP 402 from `https://opencode.ai/inference/openai/v1` for `deepseek-v4.1-flash`
-  (owner: verify OpenCode Go plan/credits or provide a valid API key in `/settings`).
-- [ ] Run one intelligence worker assessment end-to-end after the endpoint succeeds; verify stored
-  assessment + expiry + dashboard display.
-- [ ] Optional: add a "Test connection" button in `/settings` with budget-safe single call.
+1. **UI presentation pass 2** — dedicated routes/pages matching §6.3/§8–§12: `/intelligence`, `/predictions`, `/research`, `/policies`, `/ai`, `/performance`; shared app shell/sidebar with active state; header version/build/last-update/service pills.
+2. **§12A AI Configuration full build** — tabbed sections (Provider Connections, OpenCode Go, Preferred Models, Task Routing, Credentials, Local Models, Fallback, Usage/Budgets, Preferences/toggles, Diagnostics, History); global + subordinate AI toggles; config versioning/audit; fallback identity records.
+3. **Orb/pipeline evolution** — 9 real states, cycle progress, Intelligence+Prediction pipeline nodes with distinct deterministic vs AI visual grammar.
+4. **Mobile polish** — card-ified tables, touch-friendly layouts, 360 px/200% zoom/browser verification.
+5. **AI/models & research UI** — wire existing APIs into polished dedicated pages; add AI performance/calibration/agreement analytics.
+6. **Operations & audit** — incidents/audit trail/workflow history/last deployment from GitHub API.
+7. **Feedback categories + storage/API hardening** — new categories, backups, auth for LAN/private endpoints, contract tests.
+8. **Live validation** — OpenCode Go 402 entitlement/key fix, end-to-end intelligence worker assessment, MT5/kill-switch/reconnect drills, Lighthouse/offline/phone tests.
 
-### D. Deployment / release / evidence
-- [ ] `config/version.yaml` `pages.url`/`last_verified_utc` remain `null` because GitHub Pages API
-  read returned 404 unauthenticated; verify via authenticated API if desired (live URL itself is
-  verified HTTP 200 and `version.json` matches).
-- [ ] Update Pages workflow permissions to explicitly include `contents: read` (currently Pages
-  write + id-token write).
-- [ ] Remove/ignore legacy tracked `Gold Bot Dashboard.lnk` containing an absolute local path
-  (cleanup/hygiene) after owner confirmation.
+## Known open issue
 
-### E. Live validation / promotion gates (owner-run; not claimed)
-- [ ] Live MT5-down / real-agent kill drills; kill-switch flatten/halt and reconnect drills.
-- [ ] DB-locked / disk-full / network-down fault injection.
-- [ ] Lighthouse PWA installability, DevTools offline cache inspection, real phone local-CA TLS test.
-- [ ] Per-service process RSS, browser first paint, `/api/state` and SSE long-run measurements.
-- [ ] Demo 3 months + 100+ trades + after-cost OOS evidence + drawdown compliance + human sign-off
-  before any real-money claim.
+OpenCode Go is configured (`https://opencode.ai/inference/openai/v1`, `deepseek-v4.1-flash`, key server-side) but the live connection test returns **HTTP 402 Payment Required**. Owner action is needed on the OpenCode Go account/subscription/credential; until then intelligence stays honestly unavailable and the deterministic engine remains fully operational.

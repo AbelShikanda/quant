@@ -32,6 +32,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
 from goldbot import account_settings as _account_settings
+from goldbot import ai_health as _ai_health
 from goldbot import ai_settings as _ai_settings
 from goldbot import api_v1 as _api_v1
 from goldbot import feedback as _feedback
@@ -2418,7 +2419,7 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
 
         if path == "/api/v1/ai/settings":
             try:
-                _json_response(self, HTTPStatus.OK, _api_v1.envelope(_ai_settings.settings_api_payload()))
+                _json_response(self, HTTPStatus.OK, _api_v1.envelope(_ai_health.settings_payload()))
             except Exception as exc:  # noqa: BLE001
                 LOGGER.exception("ai settings read failed")
                 _json_response(
@@ -3165,7 +3166,27 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
                 )
                 return
             _append_log("INFO", "AI integration settings updated from the local Settings page (secrets not logged)")
-            _json_response(self, HTTPStatus.OK, _api_v1.envelope(saved))
+            _json_response(self, HTTPStatus.OK, _api_v1.envelope(_ai_health.settings_payload()))
+            return
+
+        if path == "/api/v1/ai/test-connection":
+            try:
+                result = _ai_health.test_connection()
+            except Exception as exc:  # noqa: BLE001 - report honestly, never crash the dashboard
+                LOGGER.exception("ai connection test failed internally")
+                _json_response(
+                    self,
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="ai_test_failed"),
+                )
+                return
+            _append_log(
+                "INFO",
+                "AI connection test from Settings: "
+                + str(result.get("status"))
+                + " (secrets not logged)",
+            )
+            _json_response(self, HTTPStatus.OK, _api_v1.envelope(result))
             return
 
         if path == "/api/feedback/create":

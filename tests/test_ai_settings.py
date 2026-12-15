@@ -10,16 +10,37 @@ from pathlib import Path
 
 import pytest
 
-from goldbot import ai_settings
+from goldbot import ai_health, ai_settings
 from goldbot.intelligence.gateway import GatewayConfig
 from goldbot.live_dashboard import make_server
-from goldbot.live_dashboard_ui import render_operations_page, render_settings_page
+from goldbot.live_dashboard_ui import (
+    render_feedback_page,
+    render_operations_page,
+    render_settings_page,
+)
 from tests.test_live_dashboard import _populate_ledger, _post
+
+
+class _FakeResponse:
+    def __init__(self, status_code: int, payload: dict | None = None, text: str = "") -> None:
+        self.status_code = status_code
+        self._payload = payload
+        self.text = text or json.dumps(payload or {})
+
+    def json(self) -> dict:
+        if self._payload is None:
+            raise ValueError("invalid json")
+        return self._payload
+
+
+def _chat_response(content: str) -> dict:
+    return {"choices": [{"message": {"content": content}}]}
 
 
 def _isolate_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "ai_settings.json"
     monkeypatch.setenv("QUANTMENT_AI_SETTINGS_PATH", str(path))
+    monkeypatch.setenv("QUANTMENT_AI_HEALTH_PATH", str(tmp_path / "ai_health.json"))
     for key in (
         "QUANTMENT_LLM_PROVIDER",
         "QUANTMENT_LLM_BASE_URL",
@@ -43,6 +64,10 @@ def test_settings_page_is_discoverable_and_has_no_secret_defaults() -> None:
     assert 'id="aiApiKey"' in page
     assert 'type="password"' in page
     assert 'id="aiSettingsSaveBtn"' in page
+    assert 'id="aiTestConnectionBtn"' in page
+    assert "Test AI Connection" in page
+    assert 'id="aiTestResult"' in page
+    assert "/api/v1/ai/test-connection" in page
     assert "/api/v1/ai/settings" in page
     assert "ADVISORY ONLY" in page
     assert "never returned by an API" in page
@@ -52,6 +77,11 @@ def test_settings_page_is_discoverable_and_has_no_secret_defaults() -> None:
     assert 'id="operationsSection"' in operations
     assert "System Operations" in operations
     assert "READ ONLY" in operations
+    for page in (page, operations, render_feedback_page()):
+        assert 'class="cq-sidebar"' in page
+        assert 'id="cqSidebarToggle"' in page
+        assert "cq.sidebar.collapsed" in page
+        assert "cq-sidebar-collapsed" in page
 
 
 def test_save_settings_masks_key_and_never_returns_it(
@@ -98,6 +128,59 @@ def test_invalid_settings_are_rejected(tmp_path: Path, monkeypatch: pytest.Monke
         ai_settings.save_settings({"provider": "none", "timeout_seconds": 999})
     with pytest.raises(ai_settings.SettingsError):
         ai_settings.save_settings({"auto_execute": True})
+
+
+def test_connection_probe_outcomes_are_honest_and_never_leak_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _isolate_settings(tmp_path, monkeypatch)
+    monkeypatch.setenv("QUANTMENT_AI_HEALTH_PATH", str(tmp_path / "ai_health.json"))
+    settings = {
+        "provider": "openai_compatible",
+        "base_url": "https://api.example.test/v1",
+        "model": "test-model",
+        "api_key": "sk-secret-probe-key",
+        "timeout_seconds": 5,
+    }
+    captured = {}
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        captured["url"] = url
+        captured["auth"] = (headers or {}).get("Authorization")
+        return _FakeResponse(200, _chat_response('{"ok": true, "kind": "connectivity"}'))
+
+    result = ai_health.test_connection(http_post=fake_post, settings=settings)
+    assert result["status"] == "CONNECTION_SUCCESSFUL"
+    assert result["ok"] is True
+    assert result["structured_output_ok"] is True
+    assert result["http_status"] == 200
+    assert captured["url"] == "https://api.example.test/v1/chat/completions"
+    assert captured["auth"] == "Bearer sk-secret-probe-key"
+    assert "sk-secret-probe-key" not in json.dumps(result)
+    assert ai_health.last_test()["status"] == "CONNECTION_SUCCESSFUL"
+
+    def post_status(code, text=""):
+        return lambda *a, **k: _FakeResponse(code, {"error": text}, text=text)
+
+    assert ai_health.test_connection(http_post=post_status(401), settings=settings)["status"] == "AUTHENTICATION_FAILED"
+    assert ai_health.test_connection(http_post=post_status(402, "payment required"), settings=settings)["status"] == "PROVIDER_UNAVAILABLE"
+    assert ai_health.test_connection(http_post=post_status(429), settings=settings)["status"] == "RATE_LIMITED"
+    invalid = ai_health.test_connection(
+        http_post=lambda *a, **k: _FakeResponse(200, _chat_response("not json")),
+        settings=settings,
+    )
+    assert invalid["status"] == "UNSUPPORTED_CAPABILITY"
+    assert invalid["ok"] is False
+
+    def timeout_post(*a, **k):
+        raise TimeoutError("timed out")
+
+    assert ai_health.test_connection(http_post=timeout_post, settings=settings)["status"] == "TIMEOUT"
+
+    not_configured = ai_health.test_connection(
+        http_post=fake_post, settings={"provider": "none", "base_url": None, "model": None}
+    )
+    assert not_configured["status"] == "NOT_CONFIGURED"
 
 
 def test_gateway_reads_saved_settings_but_environment_overrides(
@@ -177,6 +260,22 @@ def test_settings_http_api_roundtrip_and_pages(tmp_path: Path, monkeypatch: pyte
         with pytest.raises(urllib.error.HTTPError) as exc_info:
             _post(base + "/api/v1/ai/settings", {"provider": "invalid"})
         assert exc_info.value.code == 400
+        # Test-connection endpoint uses the configured saved settings via the isolateable module.
+        monkeypatch.setattr(
+            ai_health,
+            "test_connection",
+            lambda **kwargs: {
+                "status": "CONNECTION_SUCCESSFUL",
+                "ok": True,
+                "message": "fake test",
+                "advisory_only": True,
+                "tested_at_utc": "2026-12-15T00:00:00Z",
+            },
+        )
+        response = _post(base + "/api/v1/ai/test-connection", {})
+        tested = json.loads(response.read().decode("utf-8"))
+        assert tested["ok"] is True
+        assert tested["data"]["status"] == "CONNECTION_SUCCESSFUL"
         # AI settings must not alter the trade ledger.
         assert ledger.stat().st_size > 0
     finally:

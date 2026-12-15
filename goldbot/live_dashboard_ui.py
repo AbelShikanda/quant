@@ -3352,7 +3352,101 @@ body{background:radial-gradient(1100px 600px at 12% -8%,rgba(34,211,238,.10),tra
 @media (max-width:1400px){.cq-hero{grid-template-columns:repeat(3,minmax(0,1fr))}.layout{grid-template-columns:260px minmax(0,1fr) 310px !important}}
 @media (max-width:1100px){.cq-hero{grid-template-columns:repeat(3,minmax(0,1fr));width:calc(100% - 24px)}.top-panel-row,.setup-grid,.layout,.intel-panel,.state-strip,.footer{width:calc(100% - 24px) !important}.top-panel-row,.setup-grid,.layout{grid-template-columns:minmax(0,1fr) !important}.state-strip{top:6px !important}}
 @media (max-width:700px){.cq-hero{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.cq-hero-card{padding:12px}.cq-hero-value{font-size:18px}.state-strip{position:static !important}.controls .btn,.controls .override-toggle{min-height:40px}.brand-text h1{font-size:19px}}
+
+/* Persistent collapsible sidebar (all pages) */
+.cq-sidebar{position:fixed}
+.cq-side-brand{position:relative}
+.cq-side-ico{display:inline-flex;width:18px;justify-content:center;font-size:12px;opacity:.9}
+.cq-side-label{display:inline-block}
+.cq-sidebar-toggle{display:none;position:absolute;top:10px;right:-28px;width:26px;height:26px;border-radius:50%;border:1px solid rgba(148,163,184,.25);background:#0b111a;color:#a5f3fc;font-size:15px;line-height:1;cursor:pointer;align-items:center;justify-content:center;z-index:5;box-shadow:0 4px 12px rgba(0,0,0,.35)}
+.cq-sidebar-toggle:hover,.cq-sidebar-toggle:focus-visible{border-color:rgba(34,211,238,.55);color:#fff;outline:none}
+@media (min-width:1101px){
+  body{transition:padding-left .2s ease}
+  .cq-sidebar{transition:width .2s ease,padding .2s ease;display:flex}
+  .cq-sidebar-toggle{display:flex}
+  html.cq-sidebar-collapsed body{padding-left:76px}
+  html.cq-sidebar-collapsed .cq-sidebar{width:76px;padding:20px 10px}
+  html.cq-sidebar-collapsed .cq-side-brand{justify-content:center}
+  html.cq-sidebar-collapsed .cq-side-brand-text,
+  html.cq-sidebar-collapsed .cq-side-label,
+  html.cq-sidebar-collapsed .cq-side-foot p,
+  html.cq-sidebar-collapsed .cq-side-foot .intel-chip{display:none}
+  html.cq-sidebar-collapsed .cq-side-nav a{justify-content:center;padding:9px 0}
+  html.cq-sidebar-collapsed .cq-side-ico{font-size:15px;width:22px}
+  html.cq-sidebar-collapsed .cq-side-foot{align-items:center;padding-top:10px}
+  html.cq-sidebar-collapsed .cq-side-toggle-wrap{display:flex;justify-content:center}
+}
+@media (prefers-reduced-motion:reduce){body,.cq-sidebar{transition:none !important}}
 """
+
+
+_SIDEBAR_JS = r"""
+(function () {
+  try {
+    var root = document.documentElement;
+    var btn = document.getElementById('cqSidebarToggle');
+    var key = 'cq.sidebar.collapsed';
+    function sync() {
+      var collapsed = root.classList.contains('cq-sidebar-collapsed');
+      if (btn) {
+        btn.textContent = collapsed ? '›' : '‹';
+        btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        btn.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+        btn.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+      }
+      document.querySelectorAll('.cq-sidebar a[data-title]').forEach(function (a) {
+        if (collapsed) { a.setAttribute('title', a.getAttribute('data-title')); }
+        else { a.removeAttribute('title'); }
+      });
+    }
+    if (localStorage.getItem(key) === '1') { root.classList.add('cq-sidebar-collapsed'); }
+    sync();
+    if (btn) {
+      btn.addEventListener('click', function () {
+        root.classList.toggle('cq-sidebar-collapsed');
+        try { localStorage.setItem(key, root.classList.contains('cq-sidebar-collapsed') ? '1' : '0'); } catch (e) {}
+        sync();
+      });
+    }
+  } catch (e) {}
+})();
+"""
+
+
+def _sidebar_html(active: str, *, main: bool = False) -> str:
+    def link(key: str, main_href: str, sub_href: str, icon: str, label: str) -> str:
+        href = main_href if main else sub_href
+        cls = "active" if key == active else ""
+        active_attr = ' aria-current="page"' if key == active else ""
+        return (
+            f'<a href="{href}" class="{cls}"{active_attr} data-title="{label}">'
+            f'<span class="cq-side-ico" aria-hidden="true">{icon}</span>'
+            f'<span class="cq-side-label">{label}</span></a>'
+        )
+
+    nav_links = "".join(
+        [
+            link("overview", "#overview", "/#overview", "◉", "Overview"),
+            link("live", "#chartCard", "/#chartCard", "▤", "Live market"),
+            link("intelligence", "#intelSection", "/#intelSection", "✦", "Intelligence"),
+            link("positions", "#liveTradesCard", "/#liveTradesCard", "⇅", "Positions"),
+            link("operations", "/operations", "/operations", "⚙", "Operations"),
+            link("settings", "/settings", "/settings", "✧", "Settings"),
+            link("feedback", "/feedback", "/feedback", "✎", "Feedback"),
+        ]
+    )
+    return (
+        '<aside class="cq-sidebar" id="cqSidebar" aria-label="Primary navigation">'
+        '<a class="cq-side-brand" href="' + ("#overview" if main else "/") + '" aria-label="Quantment Gold Bot home">'
+        '<span class="cq-side-mark" aria-hidden="true"></span>'
+        '<span class="cq-side-brand-text"><strong>Quantment</strong><small>Gold Bot · XAUUSD</small></span></a>'
+        '<button id="cqSidebarToggle" class="cq-sidebar-toggle" type="button" aria-label="Collapse sidebar" aria-expanded="true" title="Collapse sidebar">‹</button>'
+        '<nav class="cq-side-nav" aria-label="Desk sections">' + nav_links + "</nav>"
+        '<div class="cq-side-foot"><div><span class="intel-chip tone-gold">DEMO ONLY</span> '
+        '<span class="intel-chip tone-red">AI ADVISORY</span></div>'
+        "<p>Local loopback · risk exits veto-immune · AI cannot execute.</p></div>"
+        "</aside>"
+    )
 
 
 def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
@@ -3386,25 +3480,7 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
   <button id="pwaUpdateBtn" class="btn btn-ghost btn-small" type="button">Reload to update</button>
   <span class="conn-meta">The update is applied only when you choose it.</span>
 </div>
-<aside class="cq-sidebar" aria-label="Primary navigation">
-  <a class="cq-side-brand" href="#overview" aria-label="Quantment Gold Bot home">
-    <span class="cq-side-mark" aria-hidden="true"></span>
-    <span class="cq-side-brand-text"><strong>Quantment</strong><small>Gold Bot · XAUUSD</small></span>
-  </a>
-  <nav class="cq-side-nav" aria-label="Desk sections">
-    <a href="#overview">Overview</a>
-    <a href="#chartCard">Live market</a>
-    <a href="#intelSection">Intelligence</a>
-    <a href="#liveTradesCard">Positions</a>
-    <a href="/operations">Operations</a>
-    <a href="/settings">Settings</a>
-    <a href="/feedback">Feedback</a>
-  </nav>
-  <div class="cq-side-foot">
-    <div><span class="intel-chip tone-gold">DEMO ONLY</span> <span class="intel-chip tone-red">AI ADVISORY</span></div>
-    <p>Local loopback · risk exits veto-immune · AI cannot execute.</p>
-  </div>
-</aside>
+{_sidebar_html("overview", main=True)}
 <header class="state-strip" role="banner" id="overview">
   <div class="brand">
     <span class="logo"></span>
@@ -3941,6 +4017,7 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
 
 <script>
 {_APP_JS}
+{_SIDEBAR_JS}
 </script>
 """
 
@@ -3971,6 +4048,7 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
 
 def render_feedback_page() -> str:
     body = f"""
+{_sidebar_html("feedback", main=False)}
 <header class="state-strip feedback-strip" role="banner">
   <div class="brand">
     <span class="logo"></span>
@@ -3995,6 +4073,7 @@ def render_feedback_page() -> str:
 
 <script>
 {_FEEDBACK_JS}
+{_SIDEBAR_JS}
 </script>
 """
     return f"""<!doctype html>
@@ -4041,7 +4120,8 @@ def render_operations_page() -> str:
   }).catch(function (e) { text('opsServices', 'UNAVAILABLE — ' + String(e.message || e)); });
 })();
 """
-    body = """
+    body = f"""
+{_sidebar_html("operations", main=False)}
 <header class="state-strip" role="banner">
   <div class="brand">
     <span class="logo"></span>
@@ -4077,7 +4157,7 @@ def render_operations_page() -> str:
 </main>
 <footer class="footer"><span>QUANTMENT · GOLD BOT · operations · loopback only · no MT5 import · no ledger writes</span><span>Risk exits are veto-immune. AI is advisory only.</span></footer>
 <script>
-""" + script + """
+""" + script + "\n" + _SIDEBAR_JS + """
 </script>
 """
     return f"""<!doctype html>
@@ -4117,7 +4197,27 @@ _SETTINGS_JS = r"""
   var clearKeyEl = document.getElementById('aiClearApiKey');
   var saveBtn = document.getElementById('aiSettingsSaveBtn');
   var reloadBtn = document.getElementById('aiSettingsReloadBtn');
+  var testBtn = document.getElementById('aiTestConnectionBtn');
+  var testResult = document.getElementById('aiTestResult');
   var deployEl = document.getElementById('settingsDeploymentLine');
+
+  function renderTestResult(result) {
+    if (!testResult) { return; }
+    if (!result) {
+      testResult.textContent = 'No connection test yet — click Test AI Connection.';
+      testResult.className = 'settings-test-result';
+      return;
+    }
+    var ok = !!result.ok;
+    var parts = [String(result.status || 'UNKNOWN')];
+    if (result.message) { parts.push(String(result.message)); }
+    if (result.latency_ms != null) { parts.push('latency ' + result.latency_ms + ' ms'); }
+    if (result.http_status != null) { parts.push('HTTP ' + result.http_status); }
+    if (result.tested_at_utc) { parts.push('tested ' + String(result.tested_at_utc)); }
+    if (result.last_successful_connection) { parts.push('last success ' + String(result.last_successful_connection)); }
+    testResult.textContent = parts.join(' · ');
+    testResult.className = 'settings-test-result ' + (ok ? 'ok' : 'error');
+  }
 
   function setMessage(text, tone) {
     if (!msgEl) { return; }
@@ -4150,6 +4250,7 @@ _SETTINGS_JS = r"""
     if (source === 'environment') {
       setMessage('Environment variables currently override some or all saved values. Unset QUANTMENT_LLM_* variables to use the values saved here.', 'warn');
     }
+    renderTestResult(data.last_test || null);
   }
 
   function fetchJson(path, options) {
@@ -4217,6 +4318,27 @@ _SETTINGS_JS = r"""
     });
   });
 
+  if (testBtn) {
+    testBtn.addEventListener('click', function () {
+      testBtn.disabled = true;
+      if (testResult) { testResult.textContent = 'Testing provider connectivity and structured JSON output…'; testResult.className = 'settings-test-result'; }
+      fetchJson('/api/v1/ai/test-connection', {
+        method: 'POST',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: '{}'
+      }).then(function (data) {
+        renderTestResult(data);
+        setMessage(data.ok ? 'Connection test successful.' : 'Connection test returned ' + String(data.status || 'failure') + '. The deterministic engine is unaffected.', data.ok ? 'ok' : 'warn');
+      }).catch(function (err) {
+        renderTestResult({ status: 'TEST_REQUEST_FAILED', ok: false, message: String(err && err.message ? err.message : err) });
+        setMessage('Connection test request failed: ' + String(err && err.message ? err.message : err), 'error');
+      }).then(function () {
+        testBtn.disabled = false;
+      });
+    });
+  }
   reloadBtn.addEventListener('click', loadSettings);
   clearKeyEl.addEventListener('change', function () {
     if (clearKeyEl.checked) { keyInput.value = ''; }
@@ -4228,7 +4350,8 @@ _SETTINGS_JS = r"""
 
 
 def render_settings_page() -> str:
-    body = """
+    body = f"""
+{_sidebar_html("settings", main=False)}
 <header class="state-strip" role="banner" id="overview">
   <div class="brand">
     <span class="logo"></span>
@@ -4300,9 +4423,11 @@ def render_settings_page() -> str:
       </div>
       <div class="settings-actions">
         <button id="aiSettingsSaveBtn" class="btn btn-primary" type="submit">Save AI Settings</button>
+        <button id="aiTestConnectionBtn" class="btn btn-secondary" type="button" title="Send one harmless structured-output test request to the configured provider">Test AI Connection</button>
         <button id="aiSettingsReloadBtn" class="btn btn-ghost" type="button">Reload</button>
       </div>
       <p class="settings-message" id="aiSettingsMessage" role="status" aria-live="polite"></p>
+      <div class="settings-test-result" id="aiTestResult" role="status" aria-live="polite">No connection test yet — click Test AI Connection.</div>
       <div class="notice-box">
         <strong>Security &amp; authority:</strong> the API key is saved only in the local gitignored file
         <code>data/dashboard/ai_settings.json</code>, is never returned by an API or rendered back into this page,
@@ -4343,7 +4468,7 @@ def render_settings_page() -> str:
 <footer class="footer"><span>QUANTMENT · GOLD BOT · settings · loopback only · AI advisory only · no scope or risk changes</span><span>Explicit environment variables override saved AI settings. The deterministic engine remains the sole execution authority.</span></footer>
 
 <script>
-""" + _SETTINGS_JS + """
+""" + _SETTINGS_JS + "\n" + _SIDEBAR_JS + """
 </script>
 """
     return f"""<!doctype html>
@@ -4370,6 +4495,9 @@ def render_settings_page() -> str:
 .settings-actions{{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}}
 .settings-message{{min-height:18px;margin:10px 0 0;font-size:12px;color:var(--muted,#8ea0b5)}}
 .settings-message.ok{{color:#86efac}}.settings-message.error{{color:#fca5a5}}.settings-message.warn{{color:#fde68a}}
+.settings-test-result{{margin-top:10px;padding:10px 12px;border-radius:10px;border:1px solid rgba(148,163,184,.18);background:rgba(8,13,21,.7);font-size:12px;color:#cbd5e1;line-height:1.5}}
+.settings-test-result.ok{{color:#86efac;border-color:rgba(34,197,94,.35);background:rgba(34,197,94,.06)}}
+.settings-test-result.error{{color:#fecaca;border-color:rgba(239,68,68,.35);background:rgba(239,68,68,.06)}}
 .notice-box{{margin-top:12px;border:1px solid rgba(34,211,238,.25);background:rgba(34,211,238,.05);border-radius:10px;padding:10px 12px;font-size:11.5px;color:#cbd5e1;line-height:1.5}}
 @media (max-width:900px){{body{{padding-bottom:20px}}}}
 </style>
