@@ -5,15 +5,15 @@ api: "v1"                     # URL contract (/api/v1)
 manifest: 1                   # config/scope.gold.v1.yaml -> manifest_version
 scope: "gold.v1"
 feature_schema: 1             # snapshot feature layout
-intelligence_schema: 0        # 0 = not implemented yet
+intelligence_schema: 1
 prediction_schema: 0
 calibration: null             # e.g. "gold.v1.overseer@2026-11-20"
 research_schema: 0
 policy: "baseline-1"          # active adaptive policy id (see policy registry)
 policy_schema: 0
 database_schema: 1            # trading ledger schema version (config/storage.schema.sql)
-intelligence_database_schema: 0
-prompt: null                  # e.g. "macro.v1"
+intelligence_database_schema: 1
+prompt: "macro.v1"            # advisory prompt version
 models:                       # filled from the gateway registry, never guessed
   macro: null
   regime: null

@@ -94,13 +94,18 @@ def _imports(path: Path) -> set[str]:
 
 
 def test_foundation_modules_do_not_import_execution_modules() -> None:
-    for rel in (
+    candidates = [
         "goldbot/version.py",
         "goldbot/services.py",
         "goldbot/migrations.py",
         "goldbot/api_v1.py",
         "goldbot/snapshot.py",
-    ):
+    ]
+    candidates += sorted(
+        str(path.relative_to(ROOT)).replace("\\", "/")
+        for path in (ROOT / "goldbot" / "intelligence").glob("*.py")
+    )
+    for rel in candidates:
         imported = _imports(ROOT / rel)
         for name in imported:
             normalized = name.lstrip(".")
