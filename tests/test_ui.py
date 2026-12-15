@@ -115,6 +115,21 @@ def test_design_tokens_and_responsive_accessibility_rules_exist() -> None:
     assert "focus-visible" in page
 
 
+def test_mobile_bottom_navigation_has_five_accessible_touch_targets() -> None:
+    page = render_page({}, refresh_seconds=0)
+    assert 'class="mobile-bottom-nav"' in page
+    assert 'aria-label="Mobile navigation"' in page
+    order = ["Overview", "Live", "Intelligence", "Positions", "More"]
+    positions = [page.index(f"<span>{label}</span>") for label in order]
+    assert positions == sorted(positions)
+    for anchor in ("#overview", "#chartCard", "#intelSection", "#liveTradesCard", "#accountPanel"):
+        assert f'href="{anchor}"' in page
+    assert 'id="overview"' in page
+    assert "min-height:44px" in page
+    assert "padding-bottom:calc(68px + env(safe-area-inset-bottom,0px))" in page
+    assert "overflow-x:hidden" in page
+
+
 def test_feedback_surface_keeps_its_contract_and_gains_identity() -> None:
     page = render_feedback_page()
     assert "GOLD BOT" in page

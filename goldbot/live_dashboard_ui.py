@@ -3227,6 +3227,18 @@ body.conn-lost{padding-top:42px}
 @media (max-width:900px){.intel-grid{grid-template-columns:1fr}.intel-head{flex-direction:column}.intel-panel{padding:14px}.state-strip{position:static}}
 @media (max-width:600px){.intel-badges{gap:6px}.intel-title{font-size:17px}.intel-row{flex-direction:column;align-items:flex-start}.intel-row .intel-val{text-align:left}}
 @media (prefers-reduced-motion: reduce){.orb-aura,.orb-halo,.orb-energy,.orb-glint{animation:none !important}.intel-card{transition:none}}
+/* Phase 9 mobile navigation: bottom bar, touch targets, no page-level overflow. */
+.mobile-bottom-nav{display:none}
+@media (max-width:900px){
+  body{padding-bottom:calc(68px + env(safe-area-inset-bottom,0px))}
+  .mobile-bottom-nav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:110;gap:2px;padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px));background:rgba(5,7,12,.96);border-top:1px solid var(--cq-border,#1d2a38);backdrop-filter:blur(12px);overflow-x:hidden}
+  .mobile-bottom-nav a{flex:1 1 0;min-width:0;min-height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border-radius:10px;color:#9fb0c5;text-decoration:none;font-size:10.5px;font-weight:700;letter-spacing:.02em;line-height:1.1;text-align:center;padding:4px 2px}
+  .mobile-bottom-nav a span:first-child{font-size:15px;line-height:1}
+  .mobile-bottom-nav a:active,.mobile-bottom-nav a:focus-visible{background:rgba(34,211,238,.12);color:var(--cq-cyan,#22d3ee)}
+  body,.layout,.panel,.intel-grid{max-width:100%;overflow-wrap:anywhere}
+  .layout{grid-template-columns:minmax(0,1fr) !important}
+  .table-wrap,table{max-width:100%}
+}
 """
 
 
@@ -3261,7 +3273,7 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
   <button id="pwaUpdateBtn" class="btn btn-ghost btn-small" type="button">Reload to update</button>
   <span class="conn-meta">The update is applied only when you choose it.</span>
 </div>
-<header class="state-strip" role="banner">
+<header class="state-strip" role="banner" id="overview">
   <div class="brand">
     <span class="logo"></span>
     <div class="brand-text">
@@ -3749,6 +3761,14 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
 <div id="toast" class="toast"></div>
 
 <footer class="footer"><span>QUANTMENT · GOLD BOT · read-only trading dashboard + guarded executor + local feedback log (no MT5, no ledger writes) · loopback only · no scope changes</span><span>Risk exits are veto-immune. AI/intelligence is advisory only and can never execute. The Kill Switch button flattens positions and halts the bot via the guarded CLI.</span></footer>
+
+<nav class="mobile-bottom-nav" aria-label="Mobile navigation">
+  <a href="#overview"><span aria-hidden="true">◉</span><span>Overview</span></a>
+  <a href="#chartCard"><span aria-hidden="true">▤</span><span>Live</span></a>
+  <a href="#intelSection"><span aria-hidden="true">✦</span><span>Intelligence</span></a>
+  <a href="#liveTradesCard"><span aria-hidden="true">⇅</span><span>Positions</span></a>
+  <a href="#accountPanel"><span aria-hidden="true">⋯</span><span>More</span></a>
+</nav>
 
 <script>
 {_APP_JS}

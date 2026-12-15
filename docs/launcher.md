@@ -34,4 +34,31 @@ The launcher is a convenience wrapper around the CLI; it is not a control surfac
 
 ## Dashboard
 
-The dashboard is still read-only. It shows the ledger, not a live MT5 query.
+The dashboard reads the ledger read-only (never queries MT5 directly). It also exposes guarded
+control-plane actions: Start/Stop Agent, Accept & Execute (explicit `SEND DEMO ORDER` phrase plus
+server-side precondition; the guarded `demo-send` preflight remains authoritative), Decline, Kill
+Switch, account settings, feedback, and the read-only Quant Intelligence panel. It cannot change
+scope, risk defaults or profile/manifest files.
+
+### Optional intelligence services (out-of-process)
+
+None of these are required for the deterministic bot or dashboard:
+
+```powershell
+.\.venv\Scripts\python.exe -m goldbot.snapshot capture
+.\.venv\Scripts\python.exe -m goldbot.intelligence serve
+.\.venv\Scripts\python.exe -m goldbot.intelligence worker
+.\.venv\Scripts\python.exe -m goldbot.prediction worker
+.\.venv\Scripts\python.exe -m goldbot.policies list
+.\.venv\Scripts\python.exe -m goldbot.research run --analysis feature_summary
+```
+
+### PWA and local checks
+
+- Open `http://127.0.0.1:8010/` in Chrome/Edge and use **Install App** for the desktop PWA; see
+  `docs/deployment/pwa_install.md` for offline behaviour and the phone HTTPS/token proxy.
+- `python tools/build_public_site.py --out dist/pages` and
+  `python tools/verify_public_site.py dist/pages` build/check the sanitized static preview.
+- `python tools/drill_phase11.py` and `python tools/measure_phase11.py` run the local synthetic
+  failure-independence drills and performance measurements; live MT5/reconnect/kill-switch drills
+  remain owner-run promotion gates.

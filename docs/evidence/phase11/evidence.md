@@ -18,7 +18,7 @@ Command:
 .venv\Scripts\python.exe -m pytest -q
 ```
 
-Result: 309 tests passed, exit 0; the 310th reproducibility test added afterward passed targeted (7 passed in tests/test_pages_build.py) (transcript tail in `docs/evidence/phase11/pytest_tail.txt`).
+Result: 311 tests passed, exit 0 (final full run; includes the reproducibility and mobile bottom-nav tests) (transcript tail in `docs/evidence/phase11/pytest_tail.txt`).
 
 ## 3. Targeted hardening tests
 
@@ -73,22 +73,36 @@ Result: exit code 0 for both (Node v22.17.1).
 - `tests/test_deployment.py`: token never returned; `VERIFIED` only from an HTTPS `html_url` in a
   response object; 404/error/invalid JSON stay `CONFIGURED_UNVERIFIED`.
 
-## 7. Not run in this pass (honest gaps)
+## 7. Local synthetic drills and performance measurements
 
-- Live failure-independence drills: kill MT5 / kill dashboard / kill intelligence while the demo
-  agent runs — **NOT RUN** (requires a live MT5 terminal and broker demo session).
-- Kill-switch and reconnect drills re-run — **NOT RUN** in this pass; promotion-gate items remain
-  open.
-- DB locked / disk full / network down fault injection on the live dashboard — **NOT RUN**.
-- Performance report (state payload size, SSE egress, endpoint latency, first paint, snapshot cost,
-  service memory) — **NOT MEASURED** in this pass.
-- Lighthouse PWA installability, manual offline cache inspection in DevTools, 360 px no-horizontal-
-  scroll check — **HUMAN_JUDGMENT** / not run by agent.
+- `python tools/drill_phase11.py` → exit 0 (`docs/evidence/phase11/drills.md` + `.json`):
+  optional intelligence loopback service started, was killed and became unreachable; dashboard
+  `/api/state` stayed HTTP 200 and readable; intelligence endpoint degraded to
+  `unavailable`/`MISSING`/`NOT_CONFIGURED`; `system/services` stayed `ok`; after the dashboard was
+  stopped, `goldbot.ledger.Ledger` appended a second decision and `load_state` read it (decision
+  count 1 → 2). **Synthetic local only — no live MT5/real agent.**
+- `python tools/measure_phase11.py` → exit 0 (`docs/evidence/phase11/performance.md` + `.json`):
+  `/api/state` 23,188 bytes, median 253.025 ms, p95 1,345.414 ms; new endpoint medians 2.3–61.7 ms;
+  SSE first event 23,354 bytes → estimated 700,620 bytes/min at 2 s refresh; snapshot capture median
+  28.965 ms; rendered HTML 214,663 bytes, render median 0.526 ms. `tracemalloc` peaks: state
+  17,115.8 KiB, render 773.4 KiB. No Phase 0 baseline exists, so deltas are **UNVERIFIED**.
+
+## 8. Not run in this pass (honest gaps)
+
+- Live failure-independence drills: kill MT5 / kill dashboard / kill real intelligence worker while
+  the demo agent trades — **NOT RUN** (requires a live MT5 terminal and broker demo session).
+- Kill-switch and reconnect drills re-run — **NOT RUN**; promotion-gate items remain open.
+- DB locked / disk full / network down fault injection on live processes — **NOT RUN**.
+- Browser first paint, per-service process RSS/memory — **NOT MEASURED**.
+- Lighthouse PWA installability, manual offline cache inspection in DevTools, real-browser 360 px
+  no-horizontal-scroll check — **HUMAN_JUDGMENT** / not run by agent (mobile bottom nav markup,
+  order and 44 px CSS targets are mechanically tested in `tests/test_ui.py`).
 - Phone install with local CA/certificate — **HUMAN_JUDGMENT**; requires owner cert/CA and trusted
   device, and remains gated behind the token proxy.
-- GitHub Pages remote deployment / repo visibility — **UNVERIFIED**.
+- GitHub Pages remote deployment / repo visibility — **UNVERIFIED** (`gh auth status` timed out
+  trying to log in to github.com; nothing was pushed).
 
-## 8. Release decision
+## 9. Release decision
 
 - Version remains **`0.2.0`** (release candidate in-repo); no git tag created.
 - No promotion claim is made. `AGENTS.md` §8 gates (3 months demo, 100+ trades, positive after-cost
