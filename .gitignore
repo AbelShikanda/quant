@@ -9,6 +9,9 @@ __pycache__/
 .coverage
 htmlcov/
 
+# Static Pages build output (built in CI, never committed)
+dist/
+
 # Local runtime data and reports
 data/raw/
 data/processed/

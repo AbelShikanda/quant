@@ -1,0 +1,94 @@
+"""Phase 10 tests: sanitized static Pages build and workflow evidence."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "tools" / "build_pages.py"
+
+
+def _load_builder():
+    spec = importlib.util.spec_from_file_location("build_pages", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_build_outputs_sanitized_static_preview_without_live_data(tmp_path: Path) -> None:
+    builder = _load_builder()
+    out = tmp_path / "pages"
+    result = builder.build(out)
+    assert (out / "index.html").exists()
+    assert (out / "preview" / "index.html").exists()
+    assert (out / "404.html").exists()
+    assert (out / ".nojekyll").exists()
+    assert (out / "build.json").exists()
+    assert (out / "assets" / "icon-192.png").exists()
+    assert result["pages_url"] is None  # never invented before verification
+    metadata = json.loads((out / "build.json").read_text(encoding="utf-8"))
+    assert metadata["static_preview"] is True
+    assert metadata["live_data"] is False
+    assert metadata["pages_url"] is None
+    assert metadata["application"]
+    index = (out / "index.html").read_text(encoding="utf-8")
+    preview = (out / "preview" / "index.html").read_text(encoding="utf-8")
+    for page in (index, preview):
+        assert "<script" not in page.lower()
+        assert "no live data" in page.lower() or "no live account data" in page.lower()
+        assert "DEMO ONLY" in page
+        assert "AI" in page
+        for marker in builder.FORBIDDEN_MARKERS:
+            assert marker not in page
+    assert "STATIC PREVIEW" in index.upper()
+    assert "demo only" in index.lower()
+    assert "not investment advice" in index.lower()
+    assert "ILLUSTRATIVE ONLY" in preview
+    assert "../" in preview
+    # No execution controls or API fetches are shipped.
+    for token in ("/api/", "EventSource", "fetch(", "startAgentBtn", "acceptBtn", "Send Order"):
+        assert token not in index
+        assert token not in preview
+
+
+def test_sanitizer_refuses_forbidden_paths_and_secret_markers() -> None:
+    builder = _load_builder()
+    with pytest.raises(builder.BuildError):
+        builder.assert_sanitized("path C:\\Users\\PRINT SHOP\\file", where="unit")
+    with pytest.raises(builder.BuildError):
+        builder.assert_sanitized("secret sk-live-abc", where="unit")
+    with pytest.raises(builder.BuildError):
+        builder.assert_sanitized("account_login=12345678", where="unit")
+    builder.assert_sanitized("RISK EXITS ARE VETO-IMMUNE", where="unit")
+
+
+def test_build_refuses_repository_root_and_git(tmp_path: Path) -> None:
+    builder = _load_builder()
+    with pytest.raises(builder.BuildError):
+        builder.build(ROOT)
+    with pytest.raises(builder.BuildError):
+        builder.build(ROOT / ".git" / "pages")
+
+
+def test_pages_workflow_uses_artifact_and_deploy_pages(tmp_path: Path) -> None:
+    workflow = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
+    assert "python tools/build_pages.py --out dist/pages" in workflow
+    assert "actions/upload-pages-artifact@v3" in workflow
+    assert "actions/deploy-pages@v4" in workflow
+    assert "pages: write" in workflow
+    assert "id-token: write" in workflow
+    assert "workflow_dispatch:" in workflow
+    assert "github-pages" in workflow
+
+
+def test_pages_url_is_only_claimed_when_registry_has_it() -> None:
+    builder = _load_builder()
+    meta = builder._version_metadata()
+    pages = meta.get("pages") or {}
+    assert isinstance(pages, dict)
+    assert pages.get("url") is None or isinstance(pages.get("url"), str)

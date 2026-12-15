@@ -1,5 +1,50 @@
 # Gold Quantamental Bot
 
+## v0.2.0 — Quantment intelligence platform (additive, advisory-only)
+
+The deterministic strategy, risk and execution layers are unchanged and hash-pinned by
+`tests/test_boundaries.py`. The new layer is explicitly advisory and out-of-process:
+
+- **Feature snapshots** (`goldbot/snapshot.py`): point-in-time copy of the ledger's market/decision
+  inputs, separate SQLite store, honest `FRESH`/`STALE`/`MISSING` freshness and H1/D1 `UNAVAILABLE`.
+- **AI intelligence** (`goldbot/intelligence/`): optional model gateway with kill switch, timeout,
+  retries, daily budget and circuit breaker; append-only assessments with expiry.
+- **Predictions** (`goldbot/prediction/`): baseline probabilities with a no-lookahead guard,
+  immutable horizon rows, offline scoring and honest `INSUFFICIENT_DATA` calibration.
+- **Adaptive policies** (`goldbot/policies/`): advisory parameter registry, shadow evaluation and
+  human-gated promotion; AI/automation actors are refused and execution/risk parameters are rejected.
+- **Research engine** (`goldbot/research/`): reproducible, as-of-filtered feature/regime/importance/
+  walk-forward runs with immutable artefacts.
+- **Governance** (`goldbot/governance.py`): read-only authority declaration, sanitized gateway state
+  and frozen-surface evidence.
+- **UI / PWA** (`goldbot/live_dashboard_ui.py`, `goldbot/web/`): QUANTMENT identity, Quant Intelligence
+  panel with honest states, enhanced 3D manager orb, installable local PWA and an offline page that
+  never shows cached account data. Remote phone access is HTTPS + token-gated (`goldbot/pwa_proxy.py`).
+
+Run the optional services (each is out-of-process and never imported by execution code):
+
+```powershell
+.\.venv\Scripts\python.exe -m goldbot.snapshot capture
+.\.venv\Scripts\python.exe -m goldbot.prediction worker
+.\.venv\Scripts\python.exe -m goldbot.intelligence worker
+.\.venv\Scripts\python.exe -m goldbot.research worker
+.\.venv\Scripts\python.exe -m goldbot.policies init
+```
+
+Quick checks: `python -m pytest -q`; `python -m goldbot.policies list`;
+`python -m goldbot.research run --analysis feature_summary`.
+
+### Static GitHub Pages preview
+
+`python tools/build_pages.py --out dist/pages` builds a sanitized, no-JavaScript project preview with
+no ledger/account/AI data. The `pages` GitHub Actions workflow uploads it as a Pages artifact and
+deploys it with official Actions. The repository's Pages URL remains `null` in `config/version.yaml`
+until it is verified through the GitHub API; this repository does not invent a URL.
+
+PWA/HTTPS details: `docs/deployment/pwa_install.md`.
+
+---
+
 A quantamental XAUUSD research and trading project. **Gold macro fundamentals define what to
 consider; M15 technicals define when to act.** The overseer is a rule-based referee, not a trade
 originator. Exits are first-class, especially SELL decisions.
