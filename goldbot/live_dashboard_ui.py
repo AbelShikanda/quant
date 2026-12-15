@@ -551,6 +551,7 @@ function renderExecAnatomy(s) {
     if (orbWrap) {
       orbWrap.style.setProperty('--orb-spin-duration', duration + 's');
       orbWrap.style.setProperty('--orb-spin-dir', combined >= 0 ? 'normal' : 'reverse');
+      orbWrap.setAttribute('aria-label', 'manager decision ' + decisionType + ' · ' + state.replace('state-', '') + ' · upstream ' + upstreamState);
     }
   }
 
@@ -944,14 +945,14 @@ function wireOrbTilt() {
     var x = (ev.clientX - rect.left) / rect.width - 0.5;
     var y = (ev.clientY - rect.top) / rect.height - 0.5;
     wrap.style.transition = 'transform .08s ease';
-    wrap.style.transform = 'rotateY(' + (x * 26).toFixed(2) + 'deg) rotateX(' + (-y * 22).toFixed(2) + 'deg) translateZ(18px)';
+    wrap.style.transform = 'perspective(760px) rotateY(' + (x * 26).toFixed(2) + 'deg) rotateX(' + (-y * 22).toFixed(2) + 'deg) translateZ(18px)';
   });
   wrap.addEventListener('pointerenter', function () {
     if (card) { card.classList.add('orb-hover'); }
   });
   wrap.addEventListener('pointerleave', function () {
     wrap.style.transition = 'transform .45s cubic-bezier(.2,.9,.3,1.18)';
-    wrap.style.transform = 'rotateY(0deg) rotateX(0deg) translateZ(0)';
+    wrap.style.transform = 'perspective(760px) rotateY(0deg) rotateX(0deg) translateZ(0)';
     if (card) { card.classList.remove('orb-hover'); }
   });
 }
@@ -1969,12 +1970,319 @@ function checkConnectionHealth() {
   }
   scheduleStreamReconnect();
 }
+// ---- Phase 8: Quant Intelligence section (read-only, honest states) ----
+var INTEL_POLL_MS = 15000;
+
+function intelChip(id, text, tone) {
+  var el = byId(id);
+  if (!el) { return; }
+  el.textContent = text == null ? '' : String(text);
+  el.className = 'intel-chip tone-' + (tone || 'neutral');
+}
+
+function intelText(id, text) {
+  var el = byId(id);
+  if (!el) { return; }
+  el.textContent = text == null ? '' : String(text);
+}
+
+function intelRow(key, value) {
+  var li = document.createElement('li');
+  li.className = 'intel-row';
+  var k = document.createElement('span');
+  k.className = 'intel-key';
+  k.textContent = key;
+  var v = document.createElement('span');
+  v.className = 'intel-val';
+  v.textContent = value == null ? '\u2014' : String(value);
+  li.appendChild(k);
+  li.appendChild(v);
+  return li;
+}
+
+function intelRows(id, rows) {
+  var el = byId(id);
+  if (!el) { return; }
+  while (el.firstChild) { el.removeChild(el.firstChild); }
+  if (!rows || !rows.length) { el.appendChild(intelRow('state', 'NONE')); return; }
+  for (var i = 0; i < rows.length; i += 1) {
+    el.appendChild(intelRow(rows[i][0], rows[i][1]));
+  }
+}
+
+function intelFetch(path) {
+  return fetch(path, {
+    cache: 'no-store',
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json' }
+  }).then(function (response) {
+    if (!response.ok) { throw new Error('HTTP ' + response.status); }
+    return response.json();
+  }).then(function (payload) {
+    if (!payload || payload.ok === false || !payload.data) {
+      throw new Error((payload && payload.error && payload.error.message) || 'invalid API envelope');
+    }
+    return payload.data;
+  });
+}
+
+function intelReason(data) {
+  if (!data) { return 'UNAVAILABLE'; }
+  var reason = data.reason || (data.error && data.error.message) || '';
+  return String(reason || data.status || 'UNAVAILABLE');
+}
+
+function intelTone(status) {
+  var s = String(status || '').toUpperCase();
+  if (s === 'OK' || s === 'FRESH' || s === 'RUNNING') { return 'green'; }
+  if (s === 'STALE' || s === 'DEGRADED' || s === 'INSUFFICIENT_DATA' || s === 'EXPIRED') { return 'amber'; }
+  if (s === 'ERROR' || s === 'REFUSED' || s === 'BUDGET_EXHAUSTED' || s === 'CIRCUIT_OPEN' || s === 'DISABLED') { return 'red'; }
+  if (s === 'NOT_CONFIGURED' || s === 'UNAVAILABLE' || s === 'MISSING' || s === 'NOT_FOUND') { return 'neutral'; }
+  return 'purple';
+}
+
+function fmtProb(value) {
+  if (value == null || isNaN(Number(value))) { return '\u2014'; }
+  return (Number(value) * 100).toFixed(1) + '%';
+}
+
+function renderIntelligence(data) {
+  var status = String(data.status || 'unavailable').toUpperCase();
+  var freshness = String(data.freshness || '').toUpperCase();
+  intelChip('intelStatus', freshness ? status + ' \u00b7 ' + freshness : status, intelTone(status));
+  var assessment = data.assessment || null;
+  if (status === 'OK' && assessment && assessment.status === 'OK') {
+    intelText('intelSummary', assessment.summary || 'Assessment recorded with no summary text.');
+    var factors = assessment.factors || [];
+    var rows = [];
+    for (var i = 0; i < factors.length && i < 5; i += 1) {
+      var factor = factors[i] || {};
+      rows.push([
+        String(factor.name || factor.factor || 'factor'),
+        String(factor.stance || factor.direction || factor.value || '\u2014')
+      ]);
+    }
+    intelRows('intelFactors', rows);
+    intelText('intelMeta', 'model: ' + (assessment.model_id || 'n/a') + ' \u00b7 prompt: ' + (assessment.prompt_id || 'n/a') + ' \u00b7 expires: ' + (assessment.expires_at_utc || 'n/a'));
+  } else {
+    intelText('intelSummary', status === 'OK' ? 'DEGRADED \u2014 ' + intelReason(data) : status.replace(/_/g, ' ') + ' \u2014 ' + intelReason(data));
+    intelRows('intelFactors', []);
+    var meta = 'No current assessment presented as live.';
+    if (assessment) {
+      meta = 'last assessment: ' + (assessment.created_at_utc || 'n/a') + ' \u00b7 status ' + (assessment.status || 'n/a') + (assessment.expires_at_utc ? ' \u00b7 expires ' + assessment.expires_at_utc : '');
+    }
+    intelText('intelMeta', meta);
+  }
+}
+
+function renderPredictions(data, calibration) {
+  var status = String(data.status || 'unavailable').toUpperCase();
+  var freshness = String(data.freshness || '').toUpperCase();
+  intelChip('predStatus', freshness ? status + ' \u00b7 ' + freshness : status, intelTone(status));
+  var rows = [];
+  var predictions = data.predictions || [];
+  for (var i = 0; i < predictions.length && i < 4; i += 1) {
+    var p = predictions[i] || {};
+    var label = 'h' + (p.horizon_bars == null ? '?' : p.horizon_bars);
+    var probs = 'up ' + fmtProb(p.p_up) + ' \u00b7 flat ' + fmtProb(p.p_flat) + ' \u00b7 down ' + fmtProb(p.p_down);
+    var state = (p.is_current ? 'ACTIVE' : 'EXPIRED') + (p.status && p.status !== 'OK' ? ' \u00b7 ' + p.status : '');
+    rows.push([
+      label + ' \u00b7 ' + state,
+      probs + (p.planned_direction ? ' \u00b7 ' + String(p.planned_direction).toUpperCase() : '')
+    ]);
+  }
+  if (!rows.length) {
+    rows.push(['predictions', status === 'OK' ? 'none recorded' : intelReason(data)]);
+  }
+  intelRows('predRows', rows);
+  var report = calibration || data.calibration || {};
+  var state = String(report.calibration_state || 'INSUFFICIENT_DATA').toUpperCase();
+  var samples = report.sample_size == null ? 0 : report.sample_size;
+  var minimum = report.min_samples == null ? 30 : report.min_samples;
+  var extra = report.hit_rate == null ? '' : ' \u00b7 hit rate ' + (Number(report.hit_rate) * 100).toFixed(1) + '%';
+  intelText('predCalibration', 'Calibration: ' + state + ' \u00b7 ' + samples + '/' + minimum + ' resolved samples' + extra);
+  if (state === 'INSUFFICIENT_DATA') {
+    intelText('predNote', 'INSUFFICIENT_DATA: fewer than ' + minimum + ' resolved samples. Raw probabilities are shown without pretending they are calibrated.');
+  } else if (state === 'RAW_UNCALIBRATED') {
+    intelText('predNote', 'RAW_UNCALIBRATED: baseline probabilities are not statistically calibrated. Treat them as a relative signal only.');
+  } else {
+    intelText('predNote', 'Calibrated on resolved predictions; probabilities are still probabilistic, not guarantees.');
+  }
+}
+
+function renderPolicies(data) {
+  var status = String(data.status || 'unavailable').toUpperCase();
+  intelChip('policyStatus', status, intelTone(status));
+  var active = data.active || null;
+  if (status === 'OK' && active) {
+    var params = active.parameters || {};
+    var threshold = params.min_directional_confidence == null ? '\u2014' : Number(params.min_directional_confidence).toFixed(2);
+    var horizons = params.prediction_horizons ? params.prediction_horizons.join(',') : '\u2014';
+    intelText('policyActive', 'Active: ' + active.policy_id + ' \u00b7 threshold ' + threshold + ' \u00b7 horizons ' + horizons);
+    var shadows = [];
+    var policies = data.policies || [];
+    for (var i = 0; i < policies.length; i += 1) {
+      if (policies[i].status === 'SHADOW') { shadows.push(policies[i].policy_id); }
+    }
+    intelText('policyShadow', 'Shadow candidates: ' + (shadows.length ? shadows.join(', ') : 'none') + ' \u00b7 human approval required');
+  } else {
+    intelText('policyActive', status === 'UNAVAILABLE' ? 'NOT CONFIGURED \u2014 ' + intelReason(data) : intelReason(data));
+    intelText('policyShadow', 'Shadow candidates: none available');
+  }
+}
+
+function renderResearch(data) {
+  var status = String(data.status || 'unavailable').toUpperCase();
+  intelChip('researchStatus', status, intelTone(status));
+  var rows = [];
+  var runs = data.runs || [];
+  for (var i = 0; i < runs.length && i < 3; i += 1) {
+    var run = runs[i] || {};
+    rows.push([
+      String(run.analysis || 'run') + ' \u00b7 ' + String(run.status || ''),
+      String(run.summary || run.run_id || '')
+    ]);
+  }
+  if (!rows.length) {
+    rows.push(['runs', status === 'OK' ? 'none recorded' : intelReason(data)]);
+  }
+  intelRows('researchRuns', rows);
+}
+
+function renderCoverage(data) {
+  var status = String(data.status || 'unavailable').toUpperCase();
+  var freshness = String(data.freshness || '').toUpperCase();
+  intelChip('coverageStatus', freshness ? status + ' \u00b7 ' + freshness : status, intelTone(status === 'OK' && freshness === 'FRESH' ? 'OK' : status));
+  var snapshot = data.snapshot || null;
+  var features = snapshot && snapshot.features ? snapshot.features : {};
+  var timeframes = features.timeframes || {};
+  var names = ['M15', 'H4', 'H1', 'D1'];
+  var rows = [];
+  for (var i = 0; i < names.length; i += 1) {
+    var name = names[i];
+    var tf = timeframes[name] || null;
+    if (name === 'H1' || name === 'D1') {
+      rows.push([name, 'UNAVAILABLE \u00b7 not collected in v1']);
+      continue;
+    }
+    if (tf) {
+      rows.push([name + ' \u00b7 ' + (tf.role || ''), String(tf.status || 'UNKNOWN') + (tf.reason ? ' \u00b7 ' + tf.reason : '')]);
+    } else {
+      rows.push([name, status === 'OK' ? 'NOT_CONFIGURED' : 'UNAVAILABLE']);
+    }
+  }
+  if (snapshot) { rows.push(['bar', snapshot.bar_time_utc || 'n/a']); }
+  intelRows('coverageRows', rows);
+}
+
+function renderServices(data, governance) {
+  var status = String(data.status || 'ok').toUpperCase();
+  intelChip('servicesStatus', status, intelTone(status === 'OK' ? 'OK' : status));
+  var rows = [];
+  var services = data.services || [];
+  for (var i = 0; i < services.length; i += 1) {
+    var service = services[i] || {};
+    var state = String(service.status || 'UNKNOWN');
+    var detail = service.reason || (service.heartbeat_age_seconds == null ? '' : 'heartbeat ' + Math.round(service.heartbeat_age_seconds) + 's');
+    rows.push([String(service.name || 'service') + ' \u00b7 ' + (service.kind || ''), state + (detail ? ' \u00b7 ' + detail : '')]);
+  }
+  intelRows('servicesList', rows);
+  if (governance) {
+    var authority = governance.execution_authority || {};
+    var gateway = governance.model_gateway || {};
+    var active = governance.active_policy || {};
+    var kill = gateway.kill_switch_engaged ? 'ENGAGED' : 'off';
+    var model = gateway.configured ? (gateway.provider + '/' + gateway.model) : 'NOT CONFIGURED';
+    intelText('governanceLine', 'Authority: ' + (authority.owner || 'deterministic_engine') + ' \u00b7 AI execute: ' + (authority.ai_can_execute ? 'YES' : 'NO') + ' \u00b7 model: ' + model + ' \u00b7 kill switch: ' + kill + ' \u00b7 active policy: ' + (active.policy_id || 'NOT CONFIGURED'));
+    intelChip('authorityChip', authority.ai_can_execute ? 'AI AUTHORITY DETECTED' : 'AI CANNOT EXECUTE', 'red');
+  }
+}
+
+function refreshQuantIntel() {
+  var paths = {
+    intelligence: '/api/v1/intelligence/latest',
+    predictions: '/api/v1/predictions/latest',
+    calibration: '/api/v1/predictions/calibration',
+    policies: '/api/v1/policies',
+    coverage: '/api/v1/market/snapshot',
+    research: '/api/v1/research/runs?limit=3',
+    services: '/api/v1/system/services',
+    governance: '/api/v1/governance'
+  };
+  var results = {};
+  var promises = [];
+  var keys = Object.keys(paths);
+  for (var i = 0; i < keys.length; i += 1) {
+    (function (key) {
+      promises.push(intelFetch(paths[key]).then(function (data) {
+        results[key] = { ok: true, data: data };
+      }).catch(function (err) {
+        results[key] = { ok: false, error: String(err && err.message ? err.message : err) };
+      }));
+    })(keys[i]);
+  }
+  return Promise.all(promises).then(function () {
+    var anyOk = false;
+    if (results.intelligence && results.intelligence.ok) {
+      anyOk = true;
+      renderIntelligence(results.intelligence.data);
+    } else {
+      intelChip('intelStatus', 'UNAVAILABLE', 'neutral');
+      intelText('intelSummary', 'UNAVAILABLE \u2014 ' + (results.intelligence ? results.intelligence.error : 'no response'));
+      intelText('intelMeta', 'No current assessment presented as live.');
+      intelRows('intelFactors', []);
+    }
+    if (results.predictions && results.predictions.ok) {
+      anyOk = true;
+      renderPredictions(results.predictions.data, results.calibration && results.calibration.ok ? results.calibration.data : null);
+    } else {
+      intelChip('predStatus', 'UNAVAILABLE', 'neutral');
+      intelRows('predRows', [['predictions', results.predictions ? results.predictions.error : 'no response']]);
+      intelText('predCalibration', 'Calibration: PENDING \u2014 prediction service unavailable');
+    }
+    if (results.policies && results.policies.ok) {
+      anyOk = true;
+      renderPolicies(results.policies.data);
+    } else {
+      intelChip('policyStatus', 'UNAVAILABLE', 'neutral');
+      intelText('policyActive', 'NOT CONFIGURED \u2014 ' + (results.policies ? results.policies.error : 'no response'));
+    }
+    if (results.coverage && results.coverage.ok) {
+      anyOk = true;
+      renderCoverage(results.coverage.data);
+    } else {
+      intelChip('coverageStatus', 'UNAVAILABLE', 'neutral');
+      intelRows('coverageRows', [['snapshot', results.coverage ? results.coverage.error : 'no response'], ['H1', 'UNAVAILABLE \u00b7 not collected in v1'], ['D1', 'UNAVAILABLE \u00b7 not collected in v1']]);
+    }
+    if (results.research && results.research.ok) {
+      anyOk = true;
+      renderResearch(results.research.data);
+    } else {
+      intelChip('researchStatus', 'UNAVAILABLE', 'neutral');
+      intelRows('researchRuns', [['runs', results.research ? results.research.error : 'no response']]);
+    }
+    if (results.services && results.services.ok) {
+      anyOk = true;
+      renderServices(results.services.data, results.governance && results.governance.ok ? results.governance.data : null);
+    } else {
+      intelChip('servicesStatus', 'UNAVAILABLE', 'neutral');
+      intelRows('servicesList', [['services', results.services ? results.services.error : 'no response']]);
+    }
+    intelChip('intelFreshnessChip', anyOk ? ('UPDATED ' + new Date().toISOString().slice(11, 19) + 'Z') : 'UNAVAILABLE', anyOk ? 'green' : 'red');
+  });
+}
+
 wireMissionToggle();
 wireProfileToggle();
 wireOrbTilt();
 window.setInterval(updateUpstreamLine, 1000);
 window.setInterval(checkConnectionHealth, 1000);
 connectStream();
+refreshQuantIntel();
+window.setInterval(refreshQuantIntel, INTEL_POLL_MS);
+document.addEventListener('visibilitychange', function () {
+  if (!document.hidden) { refreshQuantIntel(); }
+});
 """
 
 _FEEDBACK_JS = _JS_HELPERS + r"""
@@ -2774,6 +3082,65 @@ body.conn-lost{padding-top:42px}
 .feedback-item-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .feedback-item-actions select{background:var(--panel);border:1px solid var(--border);border-radius:6px;color:#e5e5e5;padding:6px 8px;font-size:12px}
 @media (max-width:1100px){.feedback-grid{grid-template-columns:1fr}.feedback-row-2{grid-template-columns:1fr}.feedback-form,.feedback-list{max-height:none;overflow-y:visible}}
+
+/* ---- Phase 8: Quantment design system, intelligence IA, enhanced 3D orb ---- */
+:root{
+  --cq-bg:#05070c; --cq-surface:#0b1018; --cq-panel:#0e141d; --cq-panel-2:#121a25; --cq-border:#1d2a38;
+  --cq-text:#e7edf5; --cq-muted:#8ea0b5;
+  --cq-cyan:#22d3ee; --cq-amber:#f59e0b; --cq-green:#22c55e; --cq-red:#ef4444; --cq-purple:#a855f7; --cq-gold:#f6c453;
+  --cq-radius:14px; --cq-shadow:0 10px 30px rgba(0,0,0,.35);
+}
+.brand-quant{display:inline-block;margin-left:8px;padding:2px 8px;border:1px solid rgba(34,211,238,.38);border-radius:999px;color:var(--cq-cyan);font-size:10px;font-weight:800;letter-spacing:.18em;vertical-align:middle;background:rgba(34,211,238,.08)}
+.skip-link{position:absolute;left:-9999px;top:0;z-index:50;padding:8px 12px;background:var(--cq-surface);color:var(--cq-cyan);border:1px solid var(--cq-cyan);border-radius:8px;font-size:12px}
+.skip-link:focus{left:12px;top:12px}
+.btn:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--cq-cyan);outline-offset:2px}
+.intel-panel{margin-top:14px;padding:16px;background:linear-gradient(180deg,rgba(14,20,29,.96),rgba(9,13,20,.98));border:1px solid var(--cq-border);border-radius:var(--cq-radius);box-shadow:var(--cq-shadow)}
+.intel-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:14px}
+.intel-kicker{margin:0 0 4px;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--cq-cyan);font-weight:700}
+.intel-title{font-size:20px;letter-spacing:-.01em;color:var(--cq-text);margin:0}
+.intel-badges{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.intel-chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--cq-border);border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;background:rgba(255,255,255,.02);color:var(--cq-muted)}
+.intel-chip.tone-cyan{color:#a5f3fc;border-color:rgba(34,211,238,.45);background:rgba(34,211,238,.08)}
+.intel-chip.tone-amber{color:#fde68a;border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.08)}
+.intel-chip.tone-gold{color:#fde68a;border-color:rgba(246,196,83,.45);background:rgba(246,196,83,.08)}
+.intel-chip.tone-green{color:#86efac;border-color:rgba(34,197,94,.45);background:rgba(34,197,94,.08)}
+.intel-chip.tone-red{color:#fca5a5;border-color:rgba(239,68,68,.45);background:rgba(239,68,68,.08)}
+.intel-chip.tone-purple{color:#d8b4fe;border-color:rgba(168,85,247,.45);background:rgba(168,85,247,.08)}
+.intel-chip.tone-neutral{color:#cbd5e1;border-color:rgba(148,163,184,.35);background:rgba(148,163,184,.06)}
+.intel-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px}
+.intel-card{background:var(--cq-panel);border:1px solid var(--cq-border);border-radius:12px;padding:12px 13px;min-width:0;display:flex;flex-direction:column;gap:8px;transition:border-color .16s ease,transform .16s ease}
+.intel-card:hover{border-color:rgba(34,211,238,.35);transform:translateY(-1px)}
+.intel-card-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.intel-card-title{margin:0;font-size:12px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--cq-text)}
+.intel-body{margin:0;font-size:12.5px;line-height:1.5;color:#cbd5e1;min-height:38px;overflow-wrap:anywhere}
+.intel-meta{margin:0;font-size:11px;color:var(--cq-muted);line-height:1.45;overflow-wrap:anywhere}
+.intel-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px}
+.intel-row{display:flex;justify-content:space-between;gap:8px;align-items:baseline;padding:5px 7px;border:1px solid rgba(29,42,56,.85);border-radius:8px;background:rgba(5,8,13,.55);font-size:11.5px;line-height:1.4}
+.intel-row .intel-key{color:var(--cq-muted);text-transform:uppercase;letter-spacing:.05em;font-size:10.5px;white-space:nowrap}
+.intel-row .intel-val{color:var(--cq-text);text-align:right;overflow-wrap:anywhere}
+.intel-note{margin:0;font-size:11px;color:var(--cq-muted);border-top:1px dashed rgba(29,42,56,.9);padding-top:7px;line-height:1.45}
+.intel-footnote{margin:12px 0 0;font-size:11px;color:var(--cq-muted);line-height:1.5}
+.orb-aura{position:absolute;inset:8px;border-radius:50%;background:radial-gradient(circle at 50% 45%,rgba(168,85,247,.36),rgba(34,211,238,.12) 46%,transparent 70%);filter:blur(14px);opacity:.85;animation:orbAuraPulse 4.8s ease-in-out infinite;pointer-events:none;z-index:0}
+.manager-card.running .orb-aura{opacity:1}
+.manager-card.state-halt .orb-aura{background:radial-gradient(circle at 50% 45%,rgba(239,68,68,.5),rgba(239,68,68,.12) 50%,transparent 72%)}
+.manager-card.state-enter .orb-aura{background:radial-gradient(circle at 50% 45%,rgba(34,197,94,.46),rgba(34,211,238,.12) 50%,transparent 72%)}
+.manager-card.state-notrade .orb-aura{background:radial-gradient(circle at 50% 45%,rgba(245,158,11,.4),rgba(246,196,83,.12) 50%,transparent 72%)}
+.manager-orb-svg{z-index:1}
+.manager-core{z-index:2}
+.orb-halo{transform-origin:115px 115px;animation:haloBreath 5.2s ease-in-out infinite}
+.orb-energy{transform-origin:115px 115px;animation:energySpin 7s linear infinite;filter:drop-shadow(0 0 6px rgba(34,211,238,.65))}
+.orb-glint{transform-origin:115px 115px;animation:glintSpin 11s linear infinite;opacity:.85}
+.orb-lat{transform-origin:115px 115px;opacity:.5}
+.manager-card.state-enter .orb-energy{animation-duration:3.6s}
+.manager-card.state-halt .orb-energy{animation-duration:2s;filter:drop-shadow(0 0 8px rgba(239,68,68,.8))}
+.manager-card.state-notrade .orb-energy{animation-duration:9s}
+@keyframes orbAuraPulse{0%,100%{transform:scale(.94);opacity:.62}50%{transform:scale(1.08);opacity:.96}}
+@keyframes haloBreath{0%,100%{opacity:.38;stroke-width:8}50%{opacity:.72;stroke-width:12}}
+@keyframes energySpin{to{transform:rotate(360deg)}}
+@keyframes glintSpin{to{transform:rotate(-360deg)}}
+@media (max-width:900px){.intel-grid{grid-template-columns:1fr}.intel-head{flex-direction:column}.intel-panel{padding:14px}.state-strip{position:static}}
+@media (max-width:600px){.intel-badges{gap:6px}.intel-title{font-size:17px}.intel-row{flex-direction:column;align-items:flex-start}.intel-row .intel-val{text-align:left}}
+@media (prefers-reduced-motion: reduce){.orb-aura,.orb-halo,.orb-energy,.orb-glint{animation:none !important}.intel-card{transition:none}}
 """
 
 
@@ -2797,6 +3164,7 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
     }.get(account_source, "Using defaults")
 
     body = f"""
+<a class="skip-link" href="#intelSection">Skip to Quant Intelligence</a>
 <div id="connBanner" class="conn-banner" role="alert" aria-live="assertive">
   <span class="conn-dot" aria-hidden="true"></span>
   <span id="connBannerText">Dashboard server unreachable — this page is stale. The bot may still be running.</span>
@@ -2806,8 +3174,8 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
   <div class="brand">
     <span class="logo"></span>
     <div class="brand-text">
-      <h1>GOLD BOT</h1>
-      <p>Quantamental Agentic Desk · FBS-Demo XAUUSD</p>
+      <h1>GOLD BOT <span class="brand-quant">QUANTMENT</span></h1>
+      <p>AI-Enhanced Quant Intelligence · Quantamental Agentic Desk · XAUUSD · DEMO ONLY</p>
     </div>
   </div>
   <div class="controls">
@@ -2997,6 +3365,7 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
     <div class="manager-card" id="managerCard">
       <div class="orb-toast" id="orbToast" role="status" aria-live="polite"></div>
       <div class="manager-orb-wrap" id="managerOrbWrap" role="status" aria-label="current manager decision">
+        <div class="orb-aura" aria-hidden="true"></div>
         <svg class="manager-orb-svg" id="orbSvg" viewBox="0 0 230 230" width="230" height="230" aria-hidden="true">
           <defs>
             <radialGradient id="orbCore" cx="42%" cy="38%" r="62%">
@@ -3009,13 +3378,23 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
               <stop offset="0%" stop-color="#ffffff" stop-opacity=".9"/>
               <stop offset="45%" stop-color="#ffffff" stop-opacity="0"/>
             </linearGradient>
+            <linearGradient id="orbEnergyGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#22d3ee"/>
+              <stop offset="55%" stop-color="#f6c453"/>
+              <stop offset="100%" stop-color="#a855f7"/>
+            </linearGradient>
           </defs>
+          <circle class="orb-halo" cx="115" cy="115" r="98" fill="none" stroke="rgba(34,211,238,.18)" stroke-width="10"/>
           <circle class="sonar sonar-b" cx="115" cy="115" r="46" fill="none"/>
           <circle class="sonar sonar-a" cx="115" cy="115" r="46" fill="none"/>
           <circle class="orb-ring orb-ring-1" cx="115" cy="115" r="106" fill="none" stroke="rgba(168,85,247,.32)" stroke-width="1.5" stroke-dasharray="5 13"/>
           <circle class="orb-ring orb-ring-2" cx="115" cy="115" r="86" fill="none" stroke="rgba(34,211,238,.30)" stroke-width="1.2" stroke-dasharray="2 9"/>
           <circle class="orb-ring orb-ring-3" cx="115" cy="115" r="63" fill="none" stroke="rgba(251,191,36,.38)" stroke-width="1.4" stroke-dasharray="18 10"/>
+          <ellipse class="orb-lat" cx="115" cy="115" rx="88" ry="26" fill="none" stroke="rgba(34,211,238,.22)" stroke-width="1" transform="rotate(-18 115 115)"/>
+          <ellipse class="orb-lat" cx="115" cy="115" rx="70" ry="20" fill="none" stroke="rgba(246,196,83,.22)" stroke-width="1" transform="rotate(24 115 115)"/>
           <circle class="orb-body" cx="115" cy="115" r="46" fill="url(#orbCore)"/>
+          <circle class="orb-energy" cx="115" cy="115" r="52" fill="none" stroke="url(#orbEnergyGrad)" stroke-width="2" stroke-dasharray="42 160" stroke-linecap="round"/>
+          <circle class="orb-glint" cx="115" cy="115" r="106" fill="none" stroke="rgba(246,196,83,.55)" stroke-width="2" stroke-dasharray="3 300" stroke-linecap="round"/>
           <ellipse class="orb-gloss" cx="97" cy="101" rx="17" ry="9" fill="url(#orbHighlight)" opacity=".5" transform="rotate(-16 97 101)"/>
         </svg>
         <div class="manager-core">
@@ -3139,6 +3518,57 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
   </aside>
 </main>
 
+<section class="panel intel-panel" id="intelSection" aria-labelledby="intelHeading">
+  <div class="intel-head">
+    <div>
+      <p class="intel-kicker">Advisory intelligence · isolated from execution</p>
+      <h2 class="intel-title" id="intelHeading">Quant Intelligence</h2>
+      <p class="panel-subtitle">Read-only views of the optional intelligence, prediction, policy and research services. The deterministic engine remains the sole execution authority.</p>
+    </div>
+    <div class="intel-badges" aria-label="Authority and freshness">
+      <span class="intel-chip tone-gold">ADVISORY ONLY</span>
+      <span class="intel-chip tone-red" id="authorityChip">AI CANNOT EXECUTE</span>
+      <span class="intel-chip tone-neutral" id="intelFreshnessChip">PENDING</span>
+    </div>
+  </div>
+  <div class="intel-grid">
+    <article class="intel-card" id="intelCard" aria-live="polite">
+      <div class="intel-card-head"><h3 class="intel-card-title">AI Intelligence</h3><span class="intel-chip tone-neutral" id="intelStatus">PENDING</span></div>
+      <p class="intel-body" id="intelSummary">PENDING — waiting for the first refresh.</p>
+      <p class="intel-meta" id="intelMeta">No assessment loaded; nothing is assumed.</p>
+      <ul class="intel-list" id="intelFactors"></ul>
+    </article>
+    <article class="intel-card" id="predCard" aria-live="polite">
+      <div class="intel-card-head"><h3 class="intel-card-title">Predictions</h3><span class="intel-chip tone-neutral" id="predStatus">PENDING</span></div>
+      <ul class="intel-list" id="predRows"><li class="intel-row"><span class="intel-key">horizons</span><span class="intel-val">PENDING</span></li></ul>
+      <p class="intel-meta" id="predCalibration">PENDING — calibration state not loaded.</p>
+      <p class="intel-note" id="predNote">Probabilities are baseline model output, never a guarantee. Insufficient samples stay labelled INSUFFICIENT_DATA.</p>
+    </article>
+    <article class="intel-card" id="policyCard" aria-live="polite">
+      <div class="intel-card-head"><h3 class="intel-card-title">Policy Registry</h3><span class="intel-chip tone-neutral" id="policyStatus">PENDING</span></div>
+      <p class="intel-body" id="policyActive">PENDING — active policy not loaded.</p>
+      <p class="intel-meta" id="policyShadow">Shadow candidates: PENDING</p>
+      <p class="intel-note">Advisory parameters only. Promotion requires shadow evidence and explicit human approval; AI actors are refused.</p>
+    </article>
+    <article class="intel-card" id="coverageCard" aria-live="polite">
+      <div class="intel-card-head"><h3 class="intel-card-title">Data Coverage</h3><span class="intel-chip tone-neutral" id="coverageStatus">PENDING</span></div>
+      <ul class="intel-list" id="coverageRows"><li class="intel-row"><span class="intel-key">snapshot</span><span class="intel-val">PENDING</span></li></ul>
+      <p class="intel-note">Only persisted, point-in-time data is shown. H1 and D1 are not collected in v1 and always render UNAVAILABLE.</p>
+    </article>
+    <article class="intel-card" id="researchCard" aria-live="polite">
+      <div class="intel-card-head"><h3 class="intel-card-title">Research Engine</h3><span class="intel-chip tone-neutral" id="researchStatus">PENDING</span></div>
+      <ul class="intel-list" id="researchRuns"><li class="intel-row"><span class="intel-key">runs</span><span class="intel-val">PENDING</span></li></ul>
+      <p class="intel-note">Runs are reproducible, as-of filtered and immutable. Small samples are reported as INSUFFICIENT_DATA.</p>
+    </article>
+    <article class="intel-card" id="servicesCard" aria-live="polite">
+      <div class="intel-card-head"><h3 class="intel-card-title">Services &amp; Governance</h3><span class="intel-chip tone-neutral" id="servicesStatus">PENDING</span></div>
+      <ul class="intel-list" id="servicesList"><li class="intel-row"><span class="intel-key">services</span><span class="intel-val">PENDING</span></li></ul>
+      <p class="intel-meta" id="governanceLine">AI cannot execute · deterministic engine owns entries, exits, sizing, SL/TP and risk.</p>
+    </article>
+  </div>
+  <p class="intel-footnote" id="intelFootnote">States are reported honestly: NOT CONFIGURED, STALE, PENDING or UNAVAILABLE are shown rather than estimated values. Intelligence output is advisory and can never place, block, size or exit a trade.</p>
+</section>
+
 
 <dialog id="evidenceDrawer" class="modal">
   <div class="modal-content">
@@ -3225,7 +3655,7 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
 
 <div id="toast" class="toast"></div>
 
-<footer class="footer"><span>GOLD BOT · read-only trading dashboard + guarded executor + local feedback log (no MT5, no ledger writes) · loopback only · no scope changes</span><span>Risk exits are veto-immune. The Kill Switch button flattens positions and halts the bot via the guarded CLI.</span></footer>
+<footer class="footer"><span>QUANTMENT · GOLD BOT · read-only trading dashboard + guarded executor + local feedback log (no MT5, no ledger writes) · loopback only · no scope changes</span><span>Risk exits are veto-immune. AI/intelligence is advisory only and can never execute. The Kill Switch button flattens positions and halts the bot via the guarded CLI.</span></footer>
 
 <script>
 {_APP_JS}
@@ -3238,8 +3668,8 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Gold bot agentic dashboard - read-only observer with guarded demo execution.">
-<title>Gold Bot - Agentic Desk</title>
+<meta name="description" content="Quantment Gold Bot agentic dashboard - read-only observer with guarded demo execution and advisory-only AI intelligence.">
+<title>Quantment · Gold Bot - Agentic Desk</title>
 <style>{_CSS}</style>
 </head>
 <body>
@@ -3255,8 +3685,8 @@ def render_feedback_page() -> str:
   <div class="brand">
     <span class="logo"></span>
     <div class="brand-text">
-      <h1>GOLD BOT</h1>
-      <p>Quantamental Agentic Desk · Feedback &amp; Issues</p>
+      <h1>GOLD BOT <span class="brand-quant">QUANTMENT</span></h1>
+      <p>Quantamental Agentic Desk · Feedback &amp; Issues · local only</p>
     </div>
   </div>
   <div class="controls">
@@ -3271,7 +3701,7 @@ def render_feedback_page() -> str:
 
 <div id="toast" class="toast"></div>
 
-<footer class="footer"><span>GOLD BOT · feedback log · loopback only · no MT5, no ledger writes, no scope changes</span><span>Copy any item as Markdown and hand it to the agent.</span></footer>
+<footer class="footer"><span>QUANTMENT · GOLD BOT · feedback log · loopback only · no MT5, no ledger writes, no scope changes</span><span>Copy any item as Markdown and hand it to the agent.</span></footer>
 
 <script>
 {_FEEDBACK_JS}
