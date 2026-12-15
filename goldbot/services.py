@@ -18,7 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RUNTIME_DIR = REPO_ROOT / "runtime" / "services"
 
 SERVICE_STALE_AFTER_SECONDS = 30.0
-KNOWN_OPTIONAL_SERVICES = ("intelligence", "research")
+KNOWN_OPTIONAL_SERVICES = ("intelligence", "prediction", "research")
 _NAME_RE = re.compile(r"^[a-z0-9_]+$")
 
 

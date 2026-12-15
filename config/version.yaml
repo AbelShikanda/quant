@@ -6,7 +6,7 @@ manifest: 1                   # config/scope.gold.v1.yaml -> manifest_version
 scope: "gold.v1"
 feature_schema: 1             # snapshot feature layout
 intelligence_schema: 1
-prediction_schema: 0
+prediction_schema: 1
 calibration: null             # e.g. "gold.v1.overseer@2026-11-20"
 research_schema: 0
 policy: "baseline-1"          # active adaptive policy id (see policy registry)

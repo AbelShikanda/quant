@@ -37,6 +37,7 @@ from goldbot import feedback as _feedback
 from goldbot import snapshot as _snapshot
 from goldbot import version as _version
 from goldbot.intelligence import service as _intelligence_service
+from goldbot.prediction import service as _prediction_service
 
 DEFAULT_LEDGER = Path("reports/demo.execution.ledger.sqlite")
 DEFAULT_HOST = "127.0.0.1"
@@ -2450,6 +2451,50 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
                     self,
                     HTTPStatus.INTERNAL_SERVER_ERROR,
                     _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="intelligence_failed"),
+                )
+            return
+
+        if path == "/api/v1/predictions/latest":
+            try:
+                payload = _prediction_service.latest_api_payload()
+                _json_response(self, HTTPStatus.OK, _api_v1.envelope(payload))
+            except Exception as exc:  # noqa: BLE001 - report, never crash the dashboard
+                LOGGER.exception("predictions latest read failed")
+                _json_response(
+                    self,
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="predictions_failed"),
+                )
+            return
+
+        if path == "/api/v1/predictions/history":
+            try:
+                raw_limit = (parse_qs(urlparse(self.path).query).get("limit") or ["20"])[0]
+                try:
+                    limit = int(raw_limit)
+                except ValueError:
+                    limit = 20
+                payload = _prediction_service.history_api_payload(limit=limit)
+                _json_response(self, HTTPStatus.OK, _api_v1.envelope(payload))
+            except Exception as exc:  # noqa: BLE001 - report, never crash the dashboard
+                LOGGER.exception("predictions history read failed")
+                _json_response(
+                    self,
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="predictions_failed"),
+                )
+            return
+
+        if path == "/api/v1/predictions/calibration":
+            try:
+                payload = _prediction_service.calibration_api_payload()
+                _json_response(self, HTTPStatus.OK, _api_v1.envelope(payload))
+            except Exception as exc:  # noqa: BLE001 - report, never crash the dashboard
+                LOGGER.exception("predictions calibration read failed")
+                _json_response(
+                    self,
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="predictions_failed"),
                 )
             return
 
