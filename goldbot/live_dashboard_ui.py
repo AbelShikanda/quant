@@ -3486,13 +3486,10 @@ td,th,.eq-value,.signal-score,.manager-decision,.ws-value,.intel-val{font-varian
 .brand-text h1{font-size:22px}
 .brand-text p{font-size:10.5px;letter-spacing:.02em}
 
-/* Intelligent hide/reveal sidebar: content reclaims left space. */
+/* Persistent collapsible sidebar: it stays visible on scroll (expanded or 76px icon rail). */
 @media (min-width:1101px){
-  body,.cq-sidebar{transition:padding-left .24s ease,transform .24s ease,width .2s ease,opacity .2s ease}
-  html.cq-nav-hidden body{padding-left:0!important}
-  html.cq-nav-hidden .cq-sidebar{transform:translateX(-106%);opacity:0;pointer-events:none}
+  body,.cq-sidebar{transition:padding-left .24s ease,width .2s ease}
   html.cq-sidebar-collapsed body{padding-left:76px}
-  html.cq-sidebar-collapsed.cq-nav-hidden body{padding-left:0!important}
 }
 
 /* 01-02 Profile / Mission / Setup / Account / Agent readiness: full-width stacked sections. */
@@ -3652,8 +3649,17 @@ td,th,.eq-value,.signal-score,.manager-decision,.ws-value,.intel-val{font-varian
 .cycle-text{font-size:10.5px;color:#a8bbd0;font-variant-numeric:tabular-nums}
 #managerCard .upstream-line{grid-area:upstream}
 @media (max-width:900px){.anatomy-context-grid{grid-template-columns:1fr}}
+/* Header responds with navigation on scroll. */
+.cq-header-reveal{display:none;position:fixed;top:8px;right:14px;z-index:130;align-items:center;gap:6px;min-height:34px;padding:6px 12px;border-radius:999px;border:1px solid rgba(54,214,231,.35);background:rgba(7,11,18,.92);color:#cffafe;font-size:10.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;cursor:pointer;box-shadow:0 10px 26px rgba(0,0,0,.4);backdrop-filter:blur(12px)}
+.cq-header-reveal:hover,.cq-header-reveal:focus-visible{border-color:rgba(54,214,231,.7);color:#fff;outline:none}
+@media (min-width:1101px){
+  .state-strip{transition:transform .24s ease,opacity .18s ease!important}
+  html.cq-header-hidden .state-strip{transform:translateY(calc(-100% - 18px))!important;opacity:0!important;pointer-events:none!important}
+  html.cq-header-hidden .cq-header-reveal{display:inline-flex}
+}
+@media (max-width:1100px){.cq-header-reveal{display:none!important}}
 @media (prefers-reduced-motion:reduce){
-  body,.cq-sidebar,.panel,.cq-hero-card{transition:none!important;animation:none!important}
+  body,.cq-sidebar,.panel,.cq-hero-card,.state-strip{transition:none!important;animation:none!important}
 }
 """
 
@@ -3687,15 +3693,36 @@ _SIDEBAR_JS = r"""
         sync();
       });
     }
-    // Hide the desktop sidebar when scrolling down, reveal on upward scroll or near the left edge.
-    // Mobile bottom navigation is never affected (desktop-only media query).
+    function setChromeHidden(hidden) {
+      // Sidebar always remains (it is collapsible via its own toggle). Only the header
+      // hides/reveals on scroll; controls remain reachable via the reveal pill/edges/focus.
+      root.classList.toggle('cq-header-hidden', !!hidden);
+    }
+    var revealBtn = document.getElementById('cqHeaderRevealBtn');
+    if (!revealBtn && document.body) {
+      revealBtn = document.createElement('button');
+      revealBtn.id = 'cqHeaderRevealBtn';
+      revealBtn.className = 'cq-header-reveal';
+      revealBtn.type = 'button';
+      revealBtn.textContent = 'Show controls';
+      revealBtn.setAttribute('aria-label', 'Show command header and controls');
+      document.body.appendChild(revealBtn);
+    }
+    // Hide the desktop command header on downward scroll; reveal it on upward scroll, near
+    // the top/left edge, when the header receives focus, or via the reveal pill.
+    // The collapsible sidebar stays visible, and mobile bottom navigation is never affected.
     var lastY = window.pageYOffset || document.documentElement.scrollTop || 0;
     var lastDirection = 0;
     var accumulated = 0;
     var ticking = false;
+    function revealChrome() {
+      setChromeHidden(false);
+      accumulated = 0;
+      lastDirection = 0;
+    }
     function applyScroll() {
       ticking = false;
-      if (!isDesktop()) { root.classList.remove('cq-nav-hidden'); return; }
+      if (!isDesktop()) { setChromeHidden(false); return; }
       var y = window.pageYOffset || document.documentElement.scrollTop || 0;
       var delta = y - lastY;
       lastY = y;
@@ -3703,18 +3730,25 @@ _SIDEBAR_JS = r"""
       var direction = delta > 0 ? 1 : -1;
       if (direction !== lastDirection) { lastDirection = direction; accumulated = 0; }
       accumulated += delta;
-      if (y <= 24) { root.classList.remove('cq-nav-hidden'); accumulated = 0; return; }
-      if (direction > 0 && accumulated > 28 && y > 90) { root.classList.add('cq-nav-hidden'); accumulated = 0; }
-      else if (direction < 0 && accumulated < -22) { root.classList.remove('cq-nav-hidden'); accumulated = 0; }
+      if (y <= 24) { setChromeHidden(false); accumulated = 0; return; }
+      if (direction > 0 && accumulated > 28 && y > 90) { setChromeHidden(true); accumulated = 0; }
+      else if (direction < 0 && accumulated < -22) { setChromeHidden(false); accumulated = 0; }
     }
     window.addEventListener('scroll', function () {
       if (!ticking) { ticking = true; window.requestAnimationFrame(applyScroll); }
     }, { passive: true });
     window.addEventListener('pointermove', function (event) {
-      if (event && event.clientX <= 12 && isDesktop()) { root.classList.remove('cq-nav-hidden'); }
+      if (event && (event.clientX <= 12 || event.clientY <= 26) && isDesktop()) { revealChrome(); }
     }, { passive: true });
+    if (revealBtn) {
+      revealBtn.addEventListener('click', revealChrome);
+    }
+    var chromeHeader = document.querySelector('.state-strip');
+    if (chromeHeader) {
+      chromeHeader.addEventListener('focusin', revealChrome);
+    }
     window.addEventListener('resize', function () {
-      if (!isDesktop()) { root.classList.remove('cq-nav-hidden'); }
+      if (!isDesktop()) { setChromeHidden(false); }
     }, { passive: true });
   } catch (e) {}
 })();

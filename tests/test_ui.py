@@ -183,7 +183,12 @@ def test_modern_shell_hero_and_sidebar_are_rendered() -> None:
     assert 'id="kvIntelligenceStatus"' in page
     assert 'id="kvPredictionStatus"' in page
     # Scroll-aware sidebar hide/reveal preserves collapse preference and mobile nav.
-    assert "cq-nav-hidden" in page
+    assert "cq-nav-hidden" not in page
+    assert "cq-header-hidden" in page
+    assert 'html.cq-sidebar-collapsed body{padding-left:76px}' in page
+    assert "cqHeaderRevealBtn" in page
+    assert "event.clientY <= 26" in page
+    assert "html.cq-header-hidden .state-strip" in page
     assert "cq.sidebar.collapsed" in page
     assert "requestAnimationFrame" in page
     assert "passive: true" in page
