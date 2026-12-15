@@ -37,6 +37,7 @@ from goldbot import feedback as _feedback
 from goldbot import snapshot as _snapshot
 from goldbot import version as _version
 from goldbot.intelligence import service as _intelligence_service
+from goldbot.policies import registry as _policy_registry
 from goldbot.prediction import service as _prediction_service
 
 DEFAULT_LEDGER = Path("reports/demo.execution.ledger.sqlite")
@@ -2495,6 +2496,32 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
                     self,
                     HTTPStatus.INTERNAL_SERVER_ERROR,
                     _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="predictions_failed"),
+                )
+            return
+
+        if path == "/api/v1/policies":
+            try:
+                payload = _policy_registry.policies_api_payload()
+                _json_response(self, HTTPStatus.OK, _api_v1.envelope(payload))
+            except Exception as exc:  # noqa: BLE001 - report, never crash the dashboard
+                LOGGER.exception("policies read failed")
+                _json_response(
+                    self,
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="policies_failed"),
+                )
+            return
+
+        if path == "/api/v1/policies/active":
+            try:
+                payload = _policy_registry.active_api_payload()
+                _json_response(self, HTTPStatus.OK, _api_v1.envelope(payload))
+            except Exception as exc:  # noqa: BLE001 - report, never crash the dashboard
+                LOGGER.exception("active policy read failed")
+                _json_response(
+                    self,
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="policies_failed"),
                 )
             return
 
