@@ -94,6 +94,21 @@ def test_repeated_builds_are_byte_identical_with_fixed_source_date_epoch(
     assert first_files == second_files
 
 
+def test_stdlib_version_registry_parser_matches_registry() -> None:
+    import re
+
+    builder = _load_builder()
+    parsed = builder.parse_version_registry_stdlib()
+    text = (ROOT / "config" / "version.yaml").read_text(encoding="utf-8")
+    expected = re.search(r'^application:\s*"([^"]+)"', text, re.M)
+    assert expected is not None
+    assert parsed["application"] == expected.group(1)
+    assert parsed["api"] == "v1"
+    assert parsed["scope"] == "gold.v1"
+    assert isinstance(parsed["build"], dict)
+    assert parsed["build"]["stamped"] is True
+
+
 def test_sanitizer_refuses_forbidden_paths_and_secret_markers() -> None:
     builder = _load_builder()
     with pytest.raises(builder.BuildError):

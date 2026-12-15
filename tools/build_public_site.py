@@ -15,6 +15,7 @@ import hashlib
 import html
 import json
 import os
+import re
 import shutil
 import sys
 from datetime import datetime, timezone
@@ -56,6 +57,44 @@ def assert_sanitized(text: str, *, where: str) -> None:
             raise BuildError(f"sanitization failure in {where}: forbidden marker {marker!r}")
 
 
+def parse_version_registry_stdlib(path: Path | None = None) -> dict[str, object]:
+    """Read the small version registry without PyYAML (CI Pages has stdlib only)."""
+    target = path or (REPO_ROOT / "config" / "version.yaml")
+    try:
+        text = target.read_text(encoding="utf-8")
+    except OSError:
+        return {
+            "application": "0.0.0",
+            "api": "v1",
+            "scope": "gold.v1",
+            "build": {"id": "dev-unstamped", "stamped": False, "commit": None},
+            "pages": {"url": None},
+        }
+
+    def scalar(key: str) -> str | None:
+        match = re.search(rf"^{re.escape(key)}:\s*(.+?)\s*$", text, re.M)
+        if not match:
+            return None
+        raw = match.group(1).split("#", 1)[0].strip()
+        if raw in {"", "null", "~"}:
+            return None
+        return raw.strip('"').strip("'")
+
+    build: dict[str, object] = {
+        "id": scalar("  id"),
+        "commit": scalar("  commit"),
+        "timestamp_utc": scalar("  timestamp_utc"),
+        "stamped": bool(scalar("  id")),
+    }
+    return {
+        "application": scalar("application") or "0.0.0",
+        "api": scalar("api") or "v1",
+        "scope": scalar("scope") or "gold.v1",
+        "build": build,
+        "pages": {"url": scalar("  url")},
+    }
+
+
 def _version_metadata() -> dict[str, object]:
     try:
         from goldbot import version as app_version
@@ -70,13 +109,7 @@ def _version_metadata() -> dict[str, object]:
             "pages": registry.get("pages") or {"url": None},
         }
     except Exception:  # noqa: BLE001 - the static preview must still build without PyYAML
-        return {
-            "application": "0.2.0",
-            "api": "v1",
-            "scope": "gold.v1",
-            "build": {"id": "dev-unstamped", "stamped": False, "commit": None},
-            "pages": {"url": None},
-        }
+        return parse_version_registry_stdlib()
 
 
 BASE_CSS = """
