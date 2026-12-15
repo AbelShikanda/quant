@@ -32,7 +32,10 @@ from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
 from goldbot import account_settings as _account_settings
+from goldbot import api_v1 as _api_v1
 from goldbot import feedback as _feedback
+from goldbot import snapshot as _snapshot
+from goldbot import version as _version
 
 DEFAULT_LEDGER = Path("reports/demo.execution.ledger.sqlite")
 DEFAULT_HOST = "127.0.0.1"
@@ -2380,6 +2383,44 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
                 LOGGER.debug("client disconnected before the asset response completed")
             return
 
+        if path == "/api/v1/system/versions":
+            try:
+                _json_response(self, HTTPStatus.OK, _api_v1.envelope(_api_v1.versions_payload()))
+            except Exception as exc:  # noqa: BLE001 - report, never crash the dashboard
+                LOGGER.exception("system versions read failed")
+                _json_response(
+                    self,
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="versions_failed"),
+                )
+            return
+
+        if path == "/api/v1/system/services":
+            try:
+                payload = _api_v1.services_payload(agent_status=_agent_status())
+                _json_response(self, HTTPStatus.OK, _api_v1.envelope(payload))
+            except Exception as exc:  # noqa: BLE001 - report, never crash the dashboard
+                LOGGER.exception("system services read failed")
+                _json_response(
+                    self,
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="services_failed"),
+                )
+            return
+
+        if path == "/api/v1/market/snapshot":
+            try:
+                payload = _snapshot.snapshot_api_payload()
+                _json_response(self, HTTPStatus.OK, _api_v1.envelope(payload))
+            except Exception as exc:  # noqa: BLE001 - report, never crash the dashboard
+                LOGGER.exception("market snapshot read failed")
+                _json_response(
+                    self,
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="snapshot_failed"),
+                )
+            return
+
         if path == "/api/stream":
             self._stream_state()
             return
@@ -2898,6 +2939,13 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
         except Exception:  # noqa: BLE001 - notifications are optional
             LOGGER.exception("dashboard notifications failed")
             state["notifications"] = []
+        try:
+            state["version"] = _version.application_version()
+            state["build"] = _version.build_info()
+        except Exception:  # noqa: BLE001 - version metadata is additive, never fatal
+            LOGGER.exception("version metadata failed")
+            state["version"] = None
+            state["build"] = None
         return state
 
     def _stream_state(self) -> None:

@@ -1,3 +1,3 @@
 """Gold quantamental bot package."""
 
-__version__ = "0.1.0"
+from .version import APPLICATION_VERSION as __version__  # single source: config/version.yaml

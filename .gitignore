@@ -16,6 +16,10 @@ data/sqlite/
 data/parquet/
 data/feedback/
 data/dashboard/
+data/intelligence/
+data/policies/
+data/research/
+runtime/
 reports/
 logs/
 *.sqlite

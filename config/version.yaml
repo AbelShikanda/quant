@@ -1,0 +1,28 @@
+# Quantment version registry. Single source of truth.
+# Nothing may hard-code a version that appears here.
+application: "0.2.0"          # semver, user-visible
+api: "v1"                     # URL contract (/api/v1)
+manifest: 1                   # config/scope.gold.v1.yaml -> manifest_version
+scope: "gold.v1"
+feature_schema: 1             # snapshot feature layout
+intelligence_schema: 0        # 0 = not implemented yet
+prediction_schema: 0
+calibration: null             # e.g. "gold.v1.overseer@2026-11-20"
+research_schema: 0
+policy: "baseline-1"          # active adaptive policy id (see policy registry)
+policy_schema: 0
+database_schema: 1            # trading ledger schema version (config/storage.schema.sql)
+intelligence_database_schema: 0
+prompt: null                  # e.g. "macro.v1"
+models:                       # filled from the gateway registry, never guessed
+  macro: null
+  regime: null
+  prediction: null
+frontend_build: null          # content hash of the assembled static bundle
+build:
+  id: null                    # stamped at package time, e.g. "20261215T1347Z-f8b272a"
+  timestamp_utc: null
+  commit: null                # git short sha
+pages:
+  url: null                   # set ONLY after a verified GitHub API response
+  last_verified_utc: null

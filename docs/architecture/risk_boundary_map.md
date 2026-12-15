@@ -28,9 +28,8 @@ supplies those values. **They may not be edited by any phase of the evolution pr
 | `goldbot/manifest.py` | `3aed390a946186bc2f6a85f57e1917ee1d2e2b6b8a47f970f524773abcbb244c` | manifest hashing |
 | `config/scope.gold.v1.yaml` | `dbc34312d83a0755aa0e1f67e1ba72631d07c4723bca6be84db862163922e540` | scope, risk, fusion, exit parameters |
 | `config/profiles/standard_1k.yaml` | `6d3bc4c0bdb2054d53d399dca483ef06306ef2bb6e3a9575aefbf9d57c59eeaf` | promotion-eligible profile |
-
-`config/profiles/micro_50.yaml` and `micro_100.yaml` are also risk-bearing overrides and are covered
-by the same rule even though they are not in the table above.
+| `config/profiles/micro_50.yaml` | `976ee69910a588631a060b5033aefeb63d2b4a815c8f54ffdd6ea29382a399a3` | risk-bearing override |
+| `config/profiles/micro_100.yaml` | `dfe607627ad4845600222628212ade7c2c04cb45bbcc2ca2360778beae916391` | high-risk override (owner-approved) |
 
 **Also frozen in behaviour (not file-frozen because UI phases must edit them):**
 `live_dashboard.py` control-plane handlers, their confirm phrases, timeouts, argument construction,
