@@ -1,0 +1,51 @@
+{
+  "id": "/",
+  "name": "Quantment Gold Bot",
+  "short_name": "Quantment",
+  "description": "Local-first Quantment desk for a quantamental XAUUSD bot: read-only trading dashboard, guarded demo execution, and advisory-only AI intelligence.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#05070c",
+  "theme_color": "#05070c",
+  "categories": ["finance", "productivity"],
+  "lang": "en",
+  "dir": "ltr",
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "/assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Quant Intelligence",
+      "short_name": "Intelligence",
+      "description": "Jump to the advisory intelligence panel",
+      "url": "/#intelSection"
+    },
+    {
+      "name": "Agent Terminal",
+      "short_name": "Terminal",
+      "description": "Jump to the read-only agent terminal",
+      "url": "/#terminal"
+    }
+  ]
+}

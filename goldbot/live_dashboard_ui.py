@@ -2272,9 +2272,43 @@ function refreshQuantIntel() {
   });
 }
 
+function wirePwaInstall() {
+  var button = byId('installPwaBtn');
+  if (!button) { return; }
+  window.addEventListener('beforeinstallprompt', function (event) {
+    event.preventDefault();
+    window._deferredInstallPrompt = event;
+    button.hidden = false;
+  });
+  button.addEventListener('click', function () {
+    var prompt = window._deferredInstallPrompt;
+    if (!prompt) { button.hidden = true; return; }
+    prompt.prompt();
+    prompt.userChoice.then(function () {
+      window._deferredInstallPrompt = null;
+      button.hidden = true;
+    });
+  });
+  window.addEventListener('appinstalled', function () {
+    window._deferredInstallPrompt = null;
+    button.hidden = true;
+  });
+}
+
+function registerPwa() {
+  var localHost = window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
+  if (window.location.protocol !== 'https:' && !localHost) { return; }
+  if (!('serviceWorker' in navigator)) { return; }
+  navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () {
+    // Offline support is optional; the dashboard remains fully usable without it.
+  });
+}
+
 wireMissionToggle();
 wireProfileToggle();
 wireOrbTilt();
+wirePwaInstall();
+registerPwa();
 window.setInterval(updateUpstreamLine, 1000);
 window.setInterval(checkConnectionHealth, 1000);
 connectStream();
@@ -3094,6 +3128,7 @@ body.conn-lost{padding-top:42px}
 .skip-link{position:absolute;left:-9999px;top:0;z-index:50;padding:8px 12px;background:var(--cq-surface);color:var(--cq-cyan);border:1px solid var(--cq-cyan);border-radius:8px;font-size:12px}
 .skip-link:focus{left:12px;top:12px}
 .btn:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--cq-cyan);outline-offset:2px}
+.btn[hidden]{display:none !important}
 .intel-panel{margin-top:14px;padding:16px;background:linear-gradient(180deg,rgba(14,20,29,.96),rgba(9,13,20,.98));border:1px solid var(--cq-border);border-radius:var(--cq-radius);box-shadow:var(--cq-shadow)}
 .intel-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:14px}
 .intel-kicker{margin:0 0 4px;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--cq-cyan);font-weight:700}
@@ -3187,6 +3222,7 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
     <button id="stopAgentBtn" class="btn btn-danger" type="button" {'disabled' if not running else ''}>Stop Agent</button>
     <button id="killSwitchBtn" class="btn btn-kill-switch" type="button" title="EMERGENCY: flatten all XAUUSD demo positions and halt the bot">KILL SWITCH</button>
     <button id="shutdownDashboardBtn" class="btn btn-danger btn-shutdown" type="button">Shutdown Dashboard</button>
+    <button id="installPwaBtn" class="btn btn-ghost" type="button" hidden title="Install the local dashboard as a desktop or phone app">Install App</button>
     <a class="btn btn-ghost" href="/feedback" title="Open the feedback and issues page">Feedback</a>
     <label class="override-toggle" id="overrideToggleLabel" title="TESTING ONLY: bypass macro/fusion gates and allow a bare 0.01-lot demo order">
       <input type="checkbox" id="overrideBlocksToggle" />
@@ -3668,8 +3704,16 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#05070c">
+<meta name="color-scheme" content="dark">
 <meta name="description" content="Quantment Gold Bot agentic dashboard - read-only observer with guarded demo execution and advisory-only AI intelligence.">
 <title>Quantment · Gold Bot - Agentic Desk</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="/assets/icon-192.png">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Quantment">
 <style>{_CSS}</style>
 </head>
 <body>

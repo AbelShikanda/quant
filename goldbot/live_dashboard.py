@@ -55,7 +55,18 @@ DEFAULT_INTERVAL_SECONDS = 15.0
 STARTUP_LOG_LINES = 300
 PYTHON = "python"
 EXECUTION_LEDGER = "reports/demo.execution.ledger.sqlite"
-CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'"
+CSP = (
+    "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+    "connect-src 'self'; img-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; "
+    "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+)
+WEB_ROOT = Path(__file__).resolve().parent / "web"
+_PWA_ASSETS = {
+    "icon-192.png": "image/png",
+    "icon-512.png": "image/png",
+    "icon-512-maskable.png": "image/png",
+    "apple-touch-icon.png": "image/png",
+}
 
 LOGGER = logging.getLogger(__name__)
 # Routine browser refreshes, tab closes, and navigations abort the socket mid-response.
@@ -2303,6 +2314,36 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
             self._send_html(body, status=status)
             return
 
+        if path == "/manifest.webmanifest":
+            self._send_static_file("manifest.webmanifest", "application/manifest+json; charset=utf-8")
+            return
+
+        if path == "/sw.js":
+            self._send_static_file(
+                "sw.js",
+                "text/javascript; charset=utf-8",
+                cache_control="no-cache, no-store, must-revalidate",
+                extra_headers={"Service-Worker-Allowed": "/"},
+            )
+            return
+
+        if path == "/offline.html":
+            self._send_static_file("offline.html", "text/html; charset=utf-8")
+            return
+
+        if path.startswith("/assets/"):
+            name = path[len("/assets/"):]
+            content_type = _PWA_ASSETS.get(name)
+            if content_type is None:
+                self._send_text(b"not found", status=HTTPStatus.NOT_FOUND)
+                return
+            self._send_static_file(
+                name,
+                content_type,
+                cache_control="public, max-age=86400",
+            )
+            return
+
         if path == "/feedback":
             try:
                 body = render_feedback_page().encode("utf-8")
@@ -3158,6 +3199,56 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
             self.wfile.flush()
         except _CLIENT_DISCONNECT_ERRORS:
             LOGGER.debug("client disconnected during the HTML response")
+
+    def _send_static_file(
+        self,
+        name: str,
+        content_type: str,
+        *,
+        cache_control: str = "no-store",
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
+        candidate = (WEB_ROOT / name).resolve()
+        try:
+            candidate.relative_to(WEB_ROOT.resolve())
+        except ValueError:
+            self._send_text(b"not found", status=HTTPStatus.NOT_FOUND)
+            return
+        try:
+            body = candidate.read_bytes()
+        except OSError:
+            self._send_text(b"not found", status=HTTPStatus.NOT_FOUND)
+            return
+        self._send_bytes(
+            body,
+            content_type,
+            cache_control=cache_control,
+            extra_headers=extra_headers,
+        )
+
+    def _send_bytes(
+        self,
+        body: bytes,
+        content_type: str,
+        *,
+        status: HTTPStatus = HTTPStatus.OK,
+        cache_control: str = "no-store",
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", cache_control)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", CSP)
+            for header, value in (extra_headers or {}).items():
+                self.send_header(header, value)
+            self.end_headers()
+            self.wfile.write(body)
+            self.wfile.flush()
+        except _CLIENT_DISCONNECT_ERRORS:
+            LOGGER.debug("client disconnected during the static response")
 
     def _send_text(self, body: bytes, status: HTTPStatus = HTTPStatus.OK) -> None:
         try:
