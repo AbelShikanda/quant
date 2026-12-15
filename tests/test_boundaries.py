@@ -100,6 +100,7 @@ def test_foundation_modules_do_not_import_execution_modules() -> None:
         "goldbot/migrations.py",
         "goldbot/api_v1.py",
         "goldbot/snapshot.py",
+        "goldbot/governance.py",
     ]
     candidates += sorted(
         str(path.relative_to(ROOT)).replace("\\", "/")

@@ -36,6 +36,7 @@ from goldbot import api_v1 as _api_v1
 from goldbot import feedback as _feedback
 from goldbot import snapshot as _snapshot
 from goldbot import version as _version
+from goldbot import governance as _governance
 from goldbot.intelligence import service as _intelligence_service
 from goldbot.policies import registry as _policy_registry
 from goldbot.prediction import service as _prediction_service
@@ -2561,6 +2562,19 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
                     self,
                     HTTPStatus.INTERNAL_SERVER_ERROR,
                     _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="research_failed"),
+                )
+            return
+
+        if path == "/api/v1/governance":
+            try:
+                payload = _governance.governance_payload()
+                _json_response(self, HTTPStatus.OK, _api_v1.envelope(payload))
+            except Exception as exc:  # noqa: BLE001 - report, never crash the dashboard
+                LOGGER.exception("governance read failed")
+                _json_response(
+                    self,
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="governance_failed"),
                 )
             return
 
