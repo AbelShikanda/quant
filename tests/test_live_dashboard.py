@@ -349,6 +349,55 @@ def test_load_state_reports_upstream_heartbeat(tmp_path: Path) -> None:
     assert state_idle["upstream"]["state"] == "idle"
 
 
+def test_load_state_uses_chart_bar_write_heartbeat_for_staleness(tmp_path: Path) -> None:
+    """Regression: bar-close timestamps must not flip `stale` while the agent is writing.
+
+    The agent evaluates the same closed M15 bar every few seconds, recording
+    `as_of_utc`/`captured_at_utc` at bar close. `chart_bars.recorded_at_utc` is the
+    wall-clock write heartbeat; staleness must follow it.
+    """
+    from goldbot.contracts import Bar
+
+    path = tmp_path / "heartbeat.sqlite"
+    started = _populate_ledger(path, finished=False, mode="demo_live")
+
+    # No chart bars yet: the newest activity is the bar-close record -> stale.
+    before = load_state(
+        path,
+        max_rows=5,
+        now=started + timedelta(minutes=7),
+        stale_after_seconds=60,
+    )
+    assert before["stale"] is True
+
+    with Ledger(path, schema_path=SCHEMA) as ledger:
+        ledger.record_chart_bars(
+            scope_id="gold.v1",
+            timeframe="M15",
+            bars=[
+                Bar(
+                    time_utc=started,
+                    open=100.0,
+                    high=101.0,
+                    low=99.0,
+                    close=100.5,
+                    tick_volume=10,
+                )
+            ],
+            recorded_at_utc=started + timedelta(minutes=7),
+        )
+
+    after = load_state(
+        path,
+        max_rows=5,
+        now=started + timedelta(minutes=7, seconds=5),
+        stale_after_seconds=60,
+    )
+    assert after["stale"] is False
+    assert after["last_activity_age_seconds"] == 5
+    assert after["last_activity_utc"] == (started + timedelta(minutes=7)).isoformat()
+
+
 def test_load_state_marks_completed_paper_run_not_stale(tmp_path: Path) -> None:
     path = tmp_path / "paper.sqlite"
     started = _populate_ledger(path, finished=True, mode="paper_replay")

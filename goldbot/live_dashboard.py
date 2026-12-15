@@ -760,6 +760,12 @@ def load_state(
     if positions:
         add_activity(positions[0].get("close_time_utc"))
         add_activity(positions[0].get("open_time_utc"))
+    # The agent rewrites the latest chart bars on every loop iteration; the
+    # recorded_at heartbeat is wall-clock time, whereas as_of/captured_at are
+    # bar-close times. Without it, `stale` flips true for most of every M15 bar
+    # even while the agent is writing.
+    if upstream_last_write is not None:
+        last_activity_candidates.append(upstream_last_write)
 
     last_activity = max(last_activity_candidates) if last_activity_candidates else None
     last_activity_age = (
