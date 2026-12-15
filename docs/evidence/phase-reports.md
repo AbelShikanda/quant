@@ -272,4 +272,23 @@ Final full-suite command: `.venv\Scripts\python.exe -m pytest -q` →
 | 14 | Security review | Loopback-only server retained; execute requires same-origin JSON + phrase + server precondition; body cap 8 MiB; CSP includes worker/manifest/base-uri/form-action; SW never caches sensitive paths; proxy LAN exposure requires explicit flag + >=24-char token (shared secret only); deployment token server-side only; GitHub workflow uses minimal permissions and no secrets. |
 | 15 | Performance impact | Measured current environment (`docs/evidence/phase11/performance.md` / `.json`): `/api/state` 23,188 B, median 253.025 ms, p95 1,345.414 ms; `/api/v1/*` medians 2.3–61.7 ms; SSE first event 23,354 B → estimated 700,620 B/min at 2 s refresh; snapshot capture median 28.965 ms; rendered HTML 214,663 B, render median 0.526 ms. No Phase 0 baseline exists, so deltas are **UNVERIFIED**; per-service RSS and browser first paint were not measured. |
 | 16 | Honesty statement | **CONFIRMED (local synthetic only)**: dashboard kept serving after intelligence service was killed; ledger writer appended a decision after dashboard stopped; optional endpoints degraded honestly (`docs/evidence/phase11/drills.md`). **UNVERIFIED/NOT RUN**: live MT5/real-agent kill drills, kill-switch/reconnect drills, disk-full/DB-locked scenarios, GitHub Pages remote deploy/visibility/URL, Lighthouse installability, real-browser 360 px scroll check, phone TLS/CA trust. **HUMAN_JUDGMENT**: manual UI/offline review, human sign-off, promotion gates. None are claimed as passed. |
-| 17 | Remaining tasks + gate | Before any promotion claim: run failure-independence and kill-switch/reconnect drills with evidence, measure performance report numbers, complete Lighthouse/offline/360 px checks, verify GitHub repo/Pages with API token, then decide whether version advances from `0.2.0` and tag only after re-reading AGENTS.md §8. Real-money trading remains prohibited until all §8 gates are met. |
+| 17 | Remaining tasks + gate | Before any promotion claim: run live failure-independence and kill-switch/reconnect drills with evidence, complete Lighthouse/offline/360 px checks, verify GitHub Pages API metadata, then revisit AGENTS.md §8. Real-money trading remains prohibited until all §8 gates are met. |
+
+---
+
+## Post-Phase-11 follow-up addendum
+
+- **Settings UI:** `/settings` now exposes AI integration configuration (provider, base URL, model,
+  write-only API key, timeout, retries, daily budget) via loopback-only `/api/v1/ai/settings`; secrets
+  stay in gitignored `data/dashboard/ai_settings.json` and are never returned. `/operations` exposes
+  read-only deployment/governance/service state. Verified by `tests/test_ai_settings.py` and the
+  restarted local server (HTTP 200 for `/`, `/settings`, `/operations`, `/api/v1/ai/settings`).
+- **Automatic semantic release:** `.github/workflows/release.yml` + `tools/semantic_release.py`.
+  Release run on push `29056d0` succeeded and produced tag/release `v0.3.0`; fix commit `a2b29c2`
+  release succeeded and produced `v0.3.1` (Pages stdlib version parser fix).
+- **GitHub Pages live:** workflow `github-pages.yml` deployed successfully via Actions artifact;
+  https://abelshikanda.github.io/quant/ returns HTTP 200 and `version.json` reports
+  `application=0.3.1`, `build.id=20261215T184632Z-a2b29c2`.
+- **Final local suite:** 321 tests passed, exit 0 (including new AI settings and semantic release
+  tests). Live MT5/real-agent drills, Lighthouse/real-device checks and promotion gates remain
+  **NOT RUN / HUMAN_JUDGMENT**.

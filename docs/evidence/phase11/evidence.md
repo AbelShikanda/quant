@@ -102,10 +102,24 @@ Result: exit code 0 for both (Node v22.17.1).
 - GitHub Pages remote deployment / repo visibility — **UNVERIFIED** (`gh auth status` timed out
   trying to log in to github.com; nothing was pushed).
 
-## 9. Release decision
+## 9. Release and Pages verification (post-Phase-11 follow-up)
 
-- Version remains **`0.2.0`** (release candidate in-repo); no git tag created.
+- Added local Settings UI (`/settings`) + `/api/v1/ai/settings` for advisory AI integration
+  configuration (provider/base URL/model/write-only key/timeout/retries/budget), plus read-only
+  `/operations`. Keys are stored only in gitignored `data/dashboard/ai_settings.json`, never returned
+  by APIs or rendered back; explicit `QUANTMENT_LLM_*` env vars override saved values.
+- `.github/workflows/release.yml` implements conventional-commit semantic release on pushes to
+  `main` and `workflow_dispatch`: `feat:` → minor, `fix:`/`perf:`/`revert:` → patch, breaking → major.
+  It updates `config/version.yaml`, commits `chore(release): vX.Y.Z [skip ci]`, pushes tag, creates
+  GitHub Release, and dispatches Pages with the new version stamp.
+- Verified live:
+  - `release` workflow run `49617919223` success → tag **`v0.3.0`**, release
+    https://github.com/AbelShikanda/quant/releases/tag/v0.3.0.
+  - After the Pages stdlib version-registry fix, `release` run succeeded → tag **`v0.3.1`**; Pages
+    workflow run completed success and https://abelshikanda.github.io/quant/ returns HTTP 200 with
+    `version.json` `application=0.3.1`, `build.id=20261215T184632Z-a2b29c2`.
+- Final local suite: **321 tests passed** (`pytest -q`, exit 0) covering the new settings/API and
+  semantic release tests; targeted Pages/release tests passed after the CI fallback fix.
 - No promotion claim is made. `AGENTS.md` §8 gates (3 months demo, 100+ trades, positive after-cost
-  out-of-sample performance, bounded drawdown, drills, human sign-off) are not evidenced as met by
-  this work.
+  out-of-sample performance, bounded drawdown, live drills, human sign-off) are not evidenced as met.
 - Real-money trading remains prohibited.

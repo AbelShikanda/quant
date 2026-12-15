@@ -1,6 +1,6 @@
 # Gold Quantamental Bot
 
-## v0.2.0 — Quantment intelligence platform (additive, advisory-only)
+## v0.3.x — Quantment intelligence platform (additive, advisory-only)
 
 The deterministic strategy, risk and execution layers are unchanged and hash-pinned by
 `tests/test_boundaries.py`. The new layer is explicitly advisory and out-of-process:
