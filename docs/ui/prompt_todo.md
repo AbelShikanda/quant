@@ -41,7 +41,7 @@ items missing), **TODO** (not implemented), **UNVERIFIED** (needs live/browser/o
 
 ## Immediate completed follow-ups (this pass)
 
-- [x] **Test AI Connection** button on `/settings` + `POST /api/v1/ai/test-connection` (harmless structured-output request, bounded timeout, maps auth/rate/timeout/unavailable/model/unsupported outcomes, persists last test status/timestamp without secrets). Live OpenCode Go test currently returns **HTTP 402 Payment Required → PROVIDER_UNAVAILABLE**; deterministic engine unaffected.
+- [x] **Test AI Connection** button on `/settings` + `POST /api/v1/ai/test-connection` (harmless structured-output request, bounded timeout, maps auth/rate/timeout/unavailable/model/unsupported outcomes, persists last test status/timestamp without secrets). OpenCode Go connection test now returns **CONNECTION SUCCESSFUL** using the Go base URL `https://opencode.ai/inference/go/openai/v1` and required `x-opencode-session` header; deterministic engine unaffected.
 - [x] **Persistent collapsible sidebar** on `/`, `/settings`, `/operations`, `/feedback` with localStorage state, toggle button, icon rail when collapsed; mobile bottom nav remains.
 - [x] Sidebar hidden on narrow screens; desktop content reflows when collapsed (76px rail vs 232px expanded).
 - [x] Dedicated workspace pages added and wired to existing read-only APIs: `/intelligence`, `/predictions`, `/research`, `/policies`, `/performance`, `/ai`; shared sidebar and active state on all pages.
@@ -56,8 +56,8 @@ items missing), **TODO** (not implemented), **UNVERIFIED** (needs live/browser/o
 5. **AI/models & research UI** — wire existing APIs into polished dedicated pages; add AI performance/calibration/agreement analytics.
 6. **Operations & audit** — incidents/audit trail/workflow history/last deployment from GitHub API.
 7. **Feedback categories + storage/API hardening** — new categories, backups, auth for LAN/private endpoints, contract tests.
-8. **Live validation** — OpenCode Go 402 entitlement/key fix, end-to-end intelligence worker assessment, MT5/kill-switch/reconnect drills, Lighthouse/offline/phone tests.
+8. **Live validation** — end-to-end intelligence worker assessment, MT5/kill-switch/reconnect drills, Lighthouse/offline/phone tests.
 
-## Known open issue
+## OpenCode Go integration (resolved)
 
-OpenCode Go is configured (`https://opencode.ai/inference/openai/v1`, `deepseek-v4.1-flash`, key server-side) but the live connection test returns **HTTP 402 Payment Required**. Owner action is needed on the OpenCode Go account/subscription/credential; until then intelligence stays honestly unavailable and the deterministic engine remains fully operational.
+OpenCode Go uses a Go-specific base URL (`https://opencode.ai/inference/go/openai/v1`), not the pay-as-you-go `/inference/openai/v1` URL. Go also requires a client user agent and a stable `x-opencode-session` header per conversation. Quantment now sends both automatically from `goldbot/intelligence/providers.py`; the saved provider config was corrected and the live Test AI Connection returned `CONNECTION SUCCESSFUL` with structured JSON verified.

@@ -4409,7 +4409,8 @@ def render_settings_page() -> str:
         </label>
         <label class="settings-field" for="aiBaseUrl">
           <span>Base URL</span>
-          <input id="aiBaseUrl" name="base_url" type="url" inputmode="url" placeholder="https://api.openai.com/v1 or http://127.0.0.1:11434/v1" maxlength="500">
+          <input id="aiBaseUrl" name="base_url" type="url" inputmode="url" placeholder="https://opencode.ai/inference/go/openai/v1" maxlength="500">
+          <small class="muted">OpenCode Go uses <code>https://opencode.ai/inference/go/openai/v1</code> (not the pay-as-you-go <code>/inference/openai/v1</code> URL). Quantment sends the required client user agent and per-conversation <code>x-opencode-session</code> header automatically.</small>
         </label>
         <label class="settings-field" for="aiModel">
           <span>Model</span>

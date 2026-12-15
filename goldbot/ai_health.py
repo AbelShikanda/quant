@@ -98,9 +98,12 @@ def _http_error_status(code: int, body_text: str) -> tuple[str, str]:
     if code in {401, 403}:
         return "AUTHENTICATION_FAILED", f"HTTP {code}: credentials rejected or insufficient permission."
     if code == 402:
+        hint = ""
+        if "opencode.ai/inference/openai" in lower:
+            hint = " For an OpenCode Go subscription use base URL https://opencode.ai/inference/go/openai/v1."
         return (
             "PROVIDER_UNAVAILABLE",
-            "HTTP 402 Payment Required: provider account/credit entitlement rejected this request.",
+            "HTTP 402 Payment Required: provider account/credit entitlement rejected this request." + hint,
         )
     if code == 429:
         return "RATE_LIMITED", "HTTP 429: provider rate limit reached."
@@ -149,9 +152,9 @@ def test_connection(
             _save_test(result)
         return result
 
-    headers = {"Content-Type": "application/json"}
-    if cfg.get("api_key"):
-        headers["Authorization"] = f"Bearer {cfg['api_key']}"
+    from .intelligence import providers as provider_headers
+
+    headers = provider_headers.build_headers(base_url, cfg.get("api_key"))
     payload = {
         "model": model,
         "messages": [

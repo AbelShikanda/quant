@@ -52,7 +52,7 @@ Open **Settings** in the dashboard header (or `http://127.0.0.1:8010/settings`).
 the owner configure the optional OpenAI-compatible model endpoint (provider, base URL, model, write-only
 API key, timeout, retries, daily budget). Saved values live in gitignored
 `data/dashboard/ai_settings.json`; the API key is never returned by any API or rendered back. Explicit
-`QUANTMENT_LLM_*` environment variables override saved values. AI remains advisory only and cannot
+`QUANTMENT_LLM_*` environment variables override saved values. For OpenCode Go use base URL https://opencode.ai/inference/go/openai/v1; the gateway sends the required client user agent and per-conversation x-opencode-session header. AI remains advisory only and cannot
 execute, size, block or exit trades. `/operations` shows read-only services, governance and deployment
 status.
 

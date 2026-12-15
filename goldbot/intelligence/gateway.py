@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .. import ai_settings
+from . import providers as provider_headers
 
 DEFAULT_TIMEOUT_SECONDS = 20.0
 DEFAULT_MAX_RETRIES = 1
@@ -94,6 +95,7 @@ class ModelGateway:
         self._requests_used = 0
         self._consecutive_failures = 0
         self._circuit_open_until: datetime | None = None
+        self._opencode_session_id = provider_headers.new_session_id()
 
     # -- state helpers -----------------------------------------------------
     def _kill_switch_path(self) -> Path:
@@ -151,9 +153,11 @@ class ModelGateway:
             raise RuntimeError("provider base_url/model missing")
         import httpx  # local import keeps module import cheap
 
-        headers = {"Content-Type": "application/json"}
-        if self.config.api_key:
-            headers["Authorization"] = f"Bearer {self.config.api_key}"
+        headers = provider_headers.build_headers(
+            self.config.base_url,
+            self.config.api_key,
+            session_id=self._opencode_session_id,
+        )
         payload = {
             "model": self.config.model,
             "messages": [
