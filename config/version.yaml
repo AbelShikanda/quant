@@ -1,6 +1,6 @@
 # Quantment version registry. Single source of truth.
 # Nothing may hard-code a version that appears here.
-application: "0.6.0"          # semver, user-visible
+application: "0.6.1"          # semver, user-visible
 api: "v1"                     # URL contract (/api/v1)
 manifest: 1                   # config/scope.gold.v1.yaml -> manifest_version
 scope: "gold.v1"
@@ -20,9 +20,9 @@ models:                       # filled from the gateway registry, never guessed
   prediction: null
 frontend_build: null          # content hash of the assembled static bundle
 build:
-  id: "20261215T200554Z-772d116"  # stamped at package time, e.g. "20261215T1347Z-f8b272a"
-  timestamp_utc: "2026-12-15T20:05:54Z"
-  commit: "772d116"  # git short sha
+  id: "20261215T205658Z-14f932a"  # stamped at package time, e.g. "20261215T1347Z-f8b272a"
+  timestamp_utc: "2026-12-15T20:56:58Z"
+  commit: "14f932a"  # git short sha
 pages:
   url: null                   # set ONLY after a verified GitHub API response
   last_verified_utc: null
