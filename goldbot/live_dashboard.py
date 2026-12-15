@@ -32,6 +32,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
 from goldbot import account_settings as _account_settings
+from goldbot import ai_settings as _ai_settings
 from goldbot import api_v1 as _api_v1
 from goldbot import feedback as _feedback
 from goldbot import snapshot as _snapshot
@@ -963,7 +964,12 @@ def load_state(
 # ---------------------------------------------------------------------------
 # HTTP server and guarded agent control plane
 # ---------------------------------------------------------------------------
-from .live_dashboard_ui import render_feedback_page, render_page  # noqa: E402
+from .live_dashboard_ui import (  # noqa: E402
+    render_feedback_page,
+    render_operations_page,
+    render_page,
+    render_settings_page,
+)
 from .profiles import load_profile  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -2388,6 +2394,40 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/settings":
+            try:
+                body = render_settings_page().encode("utf-8")
+                status = HTTPStatus.OK
+            except Exception as exc:  # noqa: BLE001 - server must report, not crash
+                LOGGER.exception("settings page render failed")
+                body = f"settings error: {type(exc).__name__}: {exc}".encode("utf-8")
+                status = HTTPStatus.INTERNAL_SERVER_ERROR
+            self._send_html(body, status=status)
+            return
+
+        if path == "/operations":
+            try:
+                body = render_operations_page().encode("utf-8")
+                status = HTTPStatus.OK
+            except Exception as exc:  # noqa: BLE001 - server must report, not crash
+                LOGGER.exception("operations page render failed")
+                body = f"operations error: {type(exc).__name__}: {exc}".encode("utf-8")
+                status = HTTPStatus.INTERNAL_SERVER_ERROR
+            self._send_html(body, status=status)
+            return
+
+        if path == "/api/v1/ai/settings":
+            try:
+                _json_response(self, HTTPStatus.OK, _api_v1.envelope(_ai_settings.settings_api_payload()))
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.exception("ai settings read failed")
+                _json_response(
+                    self,
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="ai_settings_failed"),
+                )
+            return
+
         if path == "/feedback":
             try:
                 body = render_feedback_page().encode("utf-8")
@@ -3104,6 +3144,28 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
                 HTTPStatus.OK,
                 {"v": 1, "ok": True, "profile": _profile_spec(self.server.profile)},
             )
+            return
+
+        if path == "/api/v1/ai/settings":
+            try:
+                saved = _ai_settings.save_settings(payload)
+            except _ai_settings.SettingsError as exc:
+                _json_response(
+                    self,
+                    HTTPStatus.BAD_REQUEST,
+                    _api_v1.error_envelope(str(exc), code="invalid_ai_settings"),
+                )
+                return
+            except Exception as exc:  # noqa: BLE001 - report, never crash
+                LOGGER.exception("ai settings save failed")
+                _json_response(
+                    self,
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="ai_settings_failed"),
+                )
+                return
+            _append_log("INFO", "AI integration settings updated from the local Settings page (secrets not logged)")
+            _json_response(self, HTTPStatus.OK, _api_v1.envelope(saved))
             return
 
         if path == "/api/feedback/create":

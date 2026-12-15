@@ -15,6 +15,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from .. import ai_settings
+
 DEFAULT_TIMEOUT_SECONDS = 20.0
 DEFAULT_MAX_RETRIES = 1
 DEFAULT_DAILY_BUDGET = 50
@@ -45,16 +47,32 @@ class GatewayConfig:
 
     @classmethod
     def from_env(cls) -> "GatewayConfig":
-        provider = (os.environ.get("QUANTMENT_LLM_PROVIDER") or "none").strip().lower()
+        # Environment variables override values saved from the local Settings UI.
+        effective = ai_settings.effective_settings()
+        provider = str(effective.get("provider") or "none").strip().lower()
+        if provider not in ai_settings.PROVIDERS:
+            provider = "none"
         kill = os.environ.get("QUANTMENT_LLM_KILL_SWITCH")
+        try:
+            timeout_seconds = float(effective.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS))
+        except (TypeError, ValueError):
+            timeout_seconds = DEFAULT_TIMEOUT_SECONDS
+        try:
+            max_retries = int(effective.get("max_retries", DEFAULT_MAX_RETRIES))
+        except (TypeError, ValueError):
+            max_retries = DEFAULT_MAX_RETRIES
+        try:
+            daily_budget = int(effective.get("daily_request_budget", DEFAULT_DAILY_BUDGET))
+        except (TypeError, ValueError):
+            daily_budget = DEFAULT_DAILY_BUDGET
         return cls(
             provider=provider,
-            base_url=os.environ.get("QUANTMENT_LLM_BASE_URL") or None,
-            api_key=os.environ.get("QUANTMENT_LLM_API_KEY") or None,
-            model=os.environ.get("QUANTMENT_LLM_MODEL") or None,
-            timeout_seconds=float(os.environ.get("QUANTMENT_LLM_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS)),
-            max_retries=int(os.environ.get("QUANTMENT_LLM_MAX_RETRIES", DEFAULT_MAX_RETRIES)),
-            daily_request_budget=int(os.environ.get("QUANTMENT_LLM_DAILY_BUDGET", DEFAULT_DAILY_BUDGET)),
+            base_url=effective.get("base_url") or None,
+            api_key=effective.get("api_key") or None,
+            model=effective.get("model") or None,
+            timeout_seconds=timeout_seconds,
+            max_retries=max_retries,
+            daily_request_budget=daily_budget,
             kill_switch_path=Path(kill) if kill else None,
         )
 

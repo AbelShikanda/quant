@@ -46,6 +46,25 @@ a URL. `/api/v1/deployment` reports the honest three-state deployment status
 
 PWA/HTTPS details: `docs/deployment/pwa_install.md`.
 
+### Operator settings and AI integration UI
+
+Open **Settings** in the dashboard header (or `http://127.0.0.1:8010/settings`). The Settings page lets
+the owner configure the optional OpenAI-compatible model endpoint (provider, base URL, model, write-only
+API key, timeout, retries, daily budget). Saved values live in gitignored
+`data/dashboard/ai_settings.json`; the API key is never returned by any API or rendered back. Explicit
+`QUANTMENT_LLM_*` environment variables override saved values. AI remains advisory only and cannot
+execute, size, block or exit trades. `/operations` shows read-only services, governance and deployment
+status.
+
+### Automatic semantic release
+
+`.github/workflows/release.yml` runs on pushes to `main` (and `workflow_dispatch`). It reads
+conventional commits since the last `v*` tag (`feat:` → minor, `fix:`/`perf:`/`revert:` → patch,
+breaking → major, other → no release), updates `config/version.yaml`, commits
+`chore(release): vX.Y.Z [skip ci]`, creates and pushes the annotated tag, and publishes a GitHub
+Release with generated notes. The Pages workflow deploys the sanitized static preview through
+official GitHub Actions artifact/deploy steps when `config/version.yaml` or preview sources change.
+
 ---
 
 A quantamental XAUUSD research and trading project. **Gold macro fundamentals define what to

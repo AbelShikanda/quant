@@ -122,9 +122,12 @@ def test_mobile_bottom_navigation_has_five_accessible_touch_targets() -> None:
     order = ["Overview", "Live", "Intelligence", "Positions", "More"]
     positions = [page.index(f"<span>{label}</span>") for label in order]
     assert positions == sorted(positions)
-    for anchor in ("#overview", "#chartCard", "#intelSection", "#liveTradesCard", "#accountPanel"):
+    for anchor in ("#overview", "#chartCard", "#intelSection", "#liveTradesCard", "/settings"):
         assert f'href="{anchor}"' in page
     assert 'id="overview"' in page
+    assert 'id="accountPanel"' in page
+    assert 'href="/settings"' in page
+    assert "Open AI integration settings" in page
     assert "min-height:44px" in page
     assert "padding-bottom:calc(68px + env(safe-area-inset-bottom,0px))" in page
     assert "overflow-x:hidden" in page

@@ -3291,6 +3291,7 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
     <button id="killSwitchBtn" class="btn btn-kill-switch" type="button" title="EMERGENCY: flatten all XAUUSD demo positions and halt the bot">KILL SWITCH</button>
     <button id="shutdownDashboardBtn" class="btn btn-danger btn-shutdown" type="button">Shutdown Dashboard</button>
     <button id="installPwaBtn" class="btn btn-ghost" type="button" hidden title="Install the local dashboard as a desktop or phone app">Install App</button>
+    <a class="btn btn-ghost" href="/settings" title="Open operator settings, including AI integration">Settings</a>
     <a class="btn btn-ghost" href="/feedback" title="Open the feedback and issues page">Feedback</a>
     <label class="override-toggle" id="overrideToggleLabel" title="TESTING ONLY: bypass macro/fusion gates and allow a bare 0.01-lot demo order">
       <input type="checkbox" id="overrideBlocksToggle" />
@@ -3669,6 +3670,7 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
       <ul class="intel-list" id="servicesList"><li class="intel-row"><span class="intel-key">services</span><span class="intel-val">PENDING</span></li></ul>
       <p class="intel-meta" id="governanceLine">AI cannot execute · deterministic engine owns entries, exits, sizing, SL/TP and risk.</p>
       <p class="intel-meta" id="deploymentLine">Deployment preview: NOT CONFIGURED · GitHub Pages only, never live data.</p>
+      <p class="intel-note"><a href="/settings">Open AI integration settings</a> — configure provider, endpoint, model and budget. API keys are stored server-side only and never shown back.</p>
     </article>
   </div>
   <p class="intel-footnote" id="intelFootnote">States are reported honestly: NOT CONFIGURED, STALE, PENDING or UNAVAILABLE are shown rather than estimated values. Intelligence output is advisory and can never place, block, size or exit a trade.</p>
@@ -3767,7 +3769,7 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
   <a href="#chartCard"><span aria-hidden="true">▤</span><span>Live</span></a>
   <a href="#intelSection"><span aria-hidden="true">✦</span><span>Intelligence</span></a>
   <a href="#liveTradesCard"><span aria-hidden="true">⇅</span><span>Positions</span></a>
-  <a href="#accountPanel"><span aria-hidden="true">⋯</span><span>More</span></a>
+  <a href="/settings"><span aria-hidden="true">⋯</span><span>More</span></a>
 </nav>
 
 <script>
@@ -3836,6 +3838,374 @@ def render_feedback_page() -> str:
 <meta name="description" content="Gold bot feedback and issues - bugs, improvements and ideas, copied out as Markdown tickets.">
 <title>Gold Bot - Feedback &amp; Issues</title>
 <style>{_CSS}</style>
+</head>
+<body>
+{body}
+</body>
+</html>"""
+
+
+def render_operations_page() -> str:
+    script = r"""
+(function () {
+  function text(id, value) { var el = document.getElementById(id); if (el) { el.textContent = value == null ? '' : String(value); } }
+  function fetchJson(path) {
+    return fetch(path, { cache: 'no-store', credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      .then(function (r) { return r.json().then(function (b) { if (!r.ok || !b || b.ok === false) { throw new Error((b && b.error && b.error.message) || ('HTTP ' + r.status)); } return b.data; }); });
+  }
+  fetchJson('/api/v1/deployment').then(function (d) {
+    var s = String(d.status || 'NOT_CONFIGURED');
+    text('opsDeploymentStatus', s);
+    text('opsDeploymentDetail', d.url || d.reason || '');
+  }).catch(function (e) { text('opsDeploymentStatus', 'UNAVAILABLE'); text('opsDeploymentDetail', String(e.message || e)); });
+  fetchJson('/api/v1/governance').then(function (g) {
+    var a = g.execution_authority || {};
+    text('opsAuthority', (a.owner || 'deterministic_engine') + ' · AI execute: ' + (a.ai_can_execute ? 'YES' : 'NO'));
+    var gw = g.model_gateway || {};
+    text('opsGateway', (gw.provider || 'none') + ' · configured=' + (gw.configured ? 'true' : 'false') + ' · kill switch=' + (gw.kill_switch_engaged ? 'ENGAGED' : 'off') + ' · key present=' + (gw.api_key_present ? 'true' : 'false'));
+    var p = g.active_policy || {};
+    text('opsPolicy', p.policy_id || 'NOT CONFIGURED');
+  }).catch(function (e) { text('opsAuthority', 'UNAVAILABLE — ' + String(e.message || e)); text('opsGateway', 'UNAVAILABLE'); text('opsPolicy', 'UNAVAILABLE'); });
+  fetchJson('/api/v1/system/services').then(function (d) {
+    var list = d.services || [];
+    var lines = [];
+    for (var i = 0; i < list.length; i += 1) { lines.push(String(list[i].name || 'service') + ': ' + String(list[i].status || 'UNKNOWN') + (list[i].reason ? ' — ' + list[i].reason : '')); }
+    text('opsServices', lines.length ? lines.join('\n') : 'none reported');
+  }).catch(function (e) { text('opsServices', 'UNAVAILABLE — ' + String(e.message || e)); });
+})();
+"""
+    body = """
+<header class="state-strip" role="banner">
+  <div class="brand">
+    <span class="logo"></span>
+    <div class="brand-text">
+      <h1>GOLD BOT <span class="brand-quant">QUANTMENT</span></h1>
+      <p>System Operations · read-only health, governance &amp; deployment</p>
+    </div>
+  </div>
+  <div class="controls">
+    <a class="btn btn-primary" href="/" title="Back to the live trading dashboard">← Dashboard</a>
+    <a class="btn btn-ghost" href="/settings" title="AI and operator settings">Settings</a>
+    <a class="btn btn-ghost" href="/feedback" title="Feedback and issues">Feedback</a>
+  </div>
+</header>
+<main class="settings-page">
+  <section class="panel intel-panel" id="operationsSection" aria-labelledby="operationsHeading">
+    <div class="intel-head">
+      <div>
+        <p class="intel-kicker">Read-only system view · no execution authority</p>
+        <h2 class="intel-title" id="operationsHeading">System Operations</h2>
+        <p class="panel-subtitle">Honest service, authority, policy and deployment status. Missing services render UNAVAILABLE/NOT CONFIGURED; nothing is inferred.</p>
+      </div>
+      <div class="intel-badges"><span class="intel-chip tone-gold">READ ONLY</span><span class="intel-chip tone-red">AI CANNOT EXECUTE</span></div>
+    </div>
+    <div class="intel-grid">
+      <article class="intel-card"><div class="intel-card-head"><h3 class="intel-card-title">Deployment</h3><span class="intel-chip tone-neutral" id="opsDeploymentStatus">PENDING</span></div><p class="intel-body" id="opsDeploymentDetail">Loading deployment status…</p><p class="intel-note"><a href="/settings">Settings</a> · Pages URL is shown only after a verified GitHub API response.</p></article>
+      <article class="intel-card"><div class="intel-card-head"><h3 class="intel-card-title">Execution Authority</h3><span class="intel-chip tone-red">BOUNDARY</span></div><p class="intel-body" id="opsAuthority">PENDING</p><p class="intel-note">The deterministic engine owns entries, exits, sizing, SL/TP and risk limits.</p></article>
+      <article class="intel-card"><div class="intel-card-head"><h3 class="intel-card-title">Model Gateway</h3><span class="intel-chip tone-neutral">SANITIZED</span></div><p class="intel-body" id="opsGateway">PENDING</p><p class="intel-note">No API key is ever included. Configure in <a href="/settings">Settings</a>.</p></article>
+      <article class="intel-card"><div class="intel-card-head"><h3 class="intel-card-title">Active Policy</h3><span class="intel-chip tone-neutral">ADVISORY</span></div><p class="intel-body" id="opsPolicy">PENDING</p><p class="intel-note">Human-gated promotion only.</p></article>
+      <article class="intel-card"><div class="intel-card-head"><h3 class="intel-card-title">Services</h3><span class="intel-chip tone-neutral">HEALTH</span></div><pre class="intel-body" id="opsServices" style="white-space:pre-wrap;margin:0">PENDING</pre></article>
+    </div>
+  </section>
+</main>
+<footer class="footer"><span>QUANTMENT · GOLD BOT · operations · loopback only · no MT5 import · no ledger writes</span><span>Risk exits are veto-immune. AI is advisory only.</span></footer>
+<script>
+""" + script + """
+</script>
+"""
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#05070c">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Quantment Gold Bot system operations - read-only services, governance and deployment status.">
+<title>Quantment · Gold Bot - System Operations</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="/assets/icon-192.png">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<style>{_CSS}</style>
+</head>
+<body>
+{body}
+</body>
+</html>"""
+
+
+_SETTINGS_JS = r"""
+(function () {
+  var statusEl = document.getElementById('aiSettingsStatus');
+  var sourceEl = document.getElementById('aiSettingsSource');
+  var msgEl = document.getElementById('aiSettingsMessage');
+  var form = document.getElementById('aiSettingsForm');
+  var keyInput = document.getElementById('aiApiKey');
+  var keyHint = document.getElementById('aiApiKeyHint');
+  var providerEl = document.getElementById('aiProvider');
+  var baseUrlEl = document.getElementById('aiBaseUrl');
+  var modelEl = document.getElementById('aiModel');
+  var timeoutEl = document.getElementById('aiTimeout');
+  var retriesEl = document.getElementById('aiRetries');
+  var budgetEl = document.getElementById('aiDailyBudget');
+  var clearKeyEl = document.getElementById('aiClearApiKey');
+  var saveBtn = document.getElementById('aiSettingsSaveBtn');
+  var reloadBtn = document.getElementById('aiSettingsReloadBtn');
+  var deployEl = document.getElementById('settingsDeploymentLine');
+
+  function setMessage(text, tone) {
+    if (!msgEl) { return; }
+    msgEl.textContent = text || '';
+    msgEl.className = 'settings-message ' + (tone || '');
+  }
+
+  function render(data) {
+    var configured = !!data.configured;
+    var provider = String(data.provider || 'none');
+    var source = String(data.source || 'default');
+    if (statusEl) {
+      statusEl.textContent = String(data.status || (configured ? 'CONFIGURED' : 'NOT_CONFIGURED'));
+      statusEl.className = 'intel-chip tone-' + (configured ? 'green' : (data.kill_switch_engaged ? 'red' : 'neutral'));
+    }
+    if (sourceEl) {
+      sourceEl.textContent = 'Source: ' + source + (data.kill_switch_engaged ? ' · KILL SWITCH ENGAGED' : '');
+    }
+    providerEl.value = provider;
+    baseUrlEl.value = data.base_url || '';
+    modelEl.value = data.model || '';
+    timeoutEl.value = data.timeout_seconds == null ? 20 : data.timeout_seconds;
+    retriesEl.value = data.max_retries == null ? 1 : data.max_retries;
+    budgetEl.value = data.daily_request_budget == null ? 50 : data.daily_request_budget;
+    keyInput.value = '';
+    clearKeyEl.checked = false;
+    keyHint.textContent = data.api_key_configured
+      ? 'An API key is configured on the server. Leave blank to keep it; enter a new value to replace it.'
+      : 'No API key is configured. It is stored locally on this machine and never shown back.';
+    if (source === 'environment') {
+      setMessage('Environment variables currently override some or all saved values. Unset QUANTMENT_LLM_* variables to use the values saved here.', 'warn');
+    }
+  }
+
+  function fetchJson(path, options) {
+    return fetch(path, options || { cache: 'no-store', credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      .then(function (response) {
+        return response.json().then(function (body) {
+          if (!response.ok || !body || body.ok === false) {
+            var message = body && body.error && body.error.message ? body.error.message : ('HTTP ' + response.status);
+            throw new Error(message);
+          }
+          return body.data;
+        });
+      });
+  }
+
+  function loadSettings() {
+    setMessage('Loading settings…', '');
+    return fetchJson('/api/v1/ai/settings').then(function (data) {
+      render(data);
+      setMessage('Settings loaded. Changes apply to new model gateway calls; restart long-running optional workers to pick them up.', 'ok');
+    }).catch(function (err) {
+      if (statusEl) { statusEl.textContent = 'UNAVAILABLE'; statusEl.className = 'intel-chip tone-red'; }
+      setMessage('Could not load AI settings: ' + String(err && err.message ? err.message : err), 'error');
+    });
+  }
+
+  function loadDeployment() {
+    if (!deployEl) { return; }
+    fetchJson('/api/v1/deployment').then(function (data) {
+      var text = 'Deployment preview: ' + String(data.status || 'NOT_CONFIGURED');
+      if (data.status === 'VERIFIED' && data.url) { text += ' · ' + data.url; }
+      deployEl.textContent = text + ' · GitHub Pages only, never live data.';
+    }).catch(function () {
+      deployEl.textContent = 'Deployment preview: UNAVAILABLE · GitHub Pages only, never live data.';
+    });
+  }
+
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    var payload = {
+      provider: providerEl.value,
+      base_url: baseUrlEl.value.trim(),
+      model: modelEl.value.trim(),
+      timeout_seconds: Number(timeoutEl.value),
+      max_retries: Number(retriesEl.value),
+      daily_request_budget: Number(budgetEl.value),
+      clear_api_key: !!clearKeyEl.checked
+    };
+    if (keyInput.value.trim()) { payload.api_key = keyInput.value.trim(); }
+    saveBtn.disabled = true;
+    setMessage('Saving…', '');
+    fetchJson('/api/v1/ai/settings', {
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).then(function (data) {
+      render(data);
+      setMessage('Saved. AI remains advisory only and cannot execute trades.', 'ok');
+    }).catch(function (err) {
+      setMessage('Save failed: ' + String(err && err.message ? err.message : err), 'error');
+    }).then(function () {
+      saveBtn.disabled = false;
+    });
+  });
+
+  reloadBtn.addEventListener('click', loadSettings);
+  clearKeyEl.addEventListener('change', function () {
+    if (clearKeyEl.checked) { keyInput.value = ''; }
+  });
+  loadSettings();
+  loadDeployment();
+})();
+"""
+
+
+def render_settings_page() -> str:
+    body = """
+<header class="state-strip" role="banner" id="overview">
+  <div class="brand">
+    <span class="logo"></span>
+    <div class="brand-text">
+      <h1>GOLD BOT <span class="brand-quant">QUANTMENT</span></h1>
+      <p>Settings · AI Integration · local loopback only</p>
+    </div>
+  </div>
+  <div class="controls">
+    <a class="btn btn-primary" href="/" title="Back to the live trading dashboard">← Dashboard</a>
+    <a class="btn btn-ghost" href="/operations" title="System operations and deployment status">Operations</a>
+    <a class="btn btn-ghost" href="/feedback" title="Feedback and issues">Feedback</a>
+  </div>
+</header>
+
+<main class="settings-page">
+  <section class="panel intel-panel settings-card" id="aiSettingsSection" aria-labelledby="aiSettingsHeading">
+    <div class="intel-head">
+      <div>
+        <p class="intel-kicker">Advisory only · never affects entries, exits, sizing or risk</p>
+        <h2 class="intel-title" id="aiSettingsHeading">AI Integration Settings</h2>
+        <p class="panel-subtitle">Configure the optional OpenAI-compatible model endpoint used by the out-of-process intelligence worker. The deterministic engine never calls this provider and cannot be controlled by it.</p>
+      </div>
+      <div class="intel-badges">
+        <span class="intel-chip tone-gold">ADVISORY ONLY</span>
+        <span class="intel-chip tone-neutral" id="aiSettingsStatus">PENDING</span>
+        <span class="intel-meta" id="aiSettingsSource">Source: pending</span>
+      </div>
+    </div>
+
+    <form id="aiSettingsForm" class="settings-form" autocomplete="off">
+      <div class="settings-grid">
+        <label class="settings-field" for="aiProvider">
+          <span>Provider</span>
+          <select id="aiProvider" name="provider">
+            <option value="none">none — NOT CONFIGURED (no model calls)</option>
+            <option value="openai_compatible">openai_compatible — OpenAI-compatible chat completions</option>
+          </select>
+        </label>
+        <label class="settings-field" for="aiBaseUrl">
+          <span>Base URL</span>
+          <input id="aiBaseUrl" name="base_url" type="url" inputmode="url" placeholder="https://api.openai.com/v1 or http://127.0.0.1:11434/v1" maxlength="500">
+        </label>
+        <label class="settings-field" for="aiModel">
+          <span>Model</span>
+          <input id="aiModel" name="model" type="text" placeholder="model name, e.g. gpt-4o-mini" maxlength="200">
+        </label>
+        <label class="settings-field" for="aiApiKey">
+          <span>API key <em class="muted">(write-only)</em></span>
+          <input id="aiApiKey" name="api_key" type="password" autocomplete="new-password" spellcheck="false" placeholder="leave blank to keep existing">
+          <small class="muted" id="aiApiKeyHint">No key loaded yet.</small>
+        </label>
+        <label class="settings-check" for="aiClearApiKey">
+          <input id="aiClearApiKey" name="clear_api_key" type="checkbox">
+          <span>Clear the saved API key on save</span>
+        </label>
+        <label class="settings-field" for="aiTimeout">
+          <span>Per-call timeout (seconds, 1–120)</span>
+          <input id="aiTimeout" name="timeout_seconds" type="number" min="1" max="120" step="1">
+        </label>
+        <label class="settings-field" for="aiRetries">
+          <span>Max retries (0–5)</span>
+          <input id="aiRetries" name="max_retries" type="number" min="0" max="5" step="1">
+        </label>
+        <label class="settings-field" for="aiDailyBudget">
+          <span>Daily request budget (1–1000)</span>
+          <input id="aiDailyBudget" name="daily_request_budget" type="number" min="1" max="1000" step="1">
+        </label>
+      </div>
+      <div class="settings-actions">
+        <button id="aiSettingsSaveBtn" class="btn btn-primary" type="submit">Save AI Settings</button>
+        <button id="aiSettingsReloadBtn" class="btn btn-ghost" type="button">Reload</button>
+      </div>
+      <p class="settings-message" id="aiSettingsMessage" role="status" aria-live="polite"></p>
+      <div class="notice-box">
+        <strong>Security &amp; authority:</strong> the API key is saved only in the local gitignored file
+        <code>data/dashboard/ai_settings.json</code>, is never returned by an API or rendered back into this page,
+        and is never written to logs. Explicit <code>QUANTMENT_LLM_*</code> environment variables override saved values.
+        AI output is advisory; the deterministic engine owns all execution and risk decisions.
+        Long-running optional workers read settings at startup, so restart them after saving.
+      </div>
+    </form>
+  </section>
+
+  <section class="panel intel-panel settings-card" id="otherSettingsSection" aria-labelledby="otherSettingsHeading">
+    <div class="intel-head">
+      <div>
+        <p class="intel-kicker">Local operator surfaces</p>
+        <h2 class="intel-title" id="otherSettingsHeading">Other Settings &amp; Status</h2>
+      </div>
+    </div>
+    <div class="settings-grid">
+      <article class="intel-card">
+        <div class="intel-card-head"><h3 class="intel-card-title">Account &amp; Login</h3><span class="intel-chip tone-neutral">LOCAL</span></div>
+        <p class="intel-body">Expected demo login and broker UTC offset stay on the live dashboard so they can be locked while the agent runs.</p>
+        <p class="intel-note"><a href="/#accountPanel">Open Account &amp; Login settings</a></p>
+      </article>
+      <article class="intel-card">
+        <div class="intel-card-head"><h3 class="intel-card-title">Deployment</h3><span class="intel-chip tone-neutral">READ ONLY</span></div>
+        <p class="intel-meta" id="settingsDeploymentLine">Deployment preview: NOT CONFIGURED · GitHub Pages only, never live data.</p>
+        <p class="intel-note"><a href="/operations">Open System Operations</a></p>
+      </article>
+      <article class="intel-card">
+        <div class="intel-card-head"><h3 class="intel-card-title">Feedback &amp; Issues</h3><span class="intel-chip tone-neutral">LOCAL SQLITE</span></div>
+        <p class="intel-body">File bugs or improvement requests in the separate local feedback log; nothing is written to the trading ledger.</p>
+        <p class="intel-note"><a href="/feedback">Open Feedback &amp; Issues</a></p>
+      </article>
+    </div>
+  </section>
+</main>
+
+<footer class="footer"><span>QUANTMENT · GOLD BOT · settings · loopback only · AI advisory only · no scope or risk changes</span><span>Explicit environment variables override saved AI settings. The deterministic engine remains the sole execution authority.</span></footer>
+
+<script>
+""" + _SETTINGS_JS + """
+</script>
+"""
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#05070c">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Quantment Gold Bot operator settings - AI integration (advisory only), account links and deployment status.">
+<title>Quantment · Gold Bot - Settings</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="/assets/icon-192.png">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<style>{_CSS}
+.settings-page{{max-width:1100px;margin:0 auto;padding:14px 16px 40px;display:flex;flex-direction:column;gap:14px}}
+.settings-form{{margin-top:10px}}
+.settings-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px}}
+.settings-field{{display:flex;flex-direction:column;gap:5px;font-size:12px;color:#cbd5e1;font-weight:600}}
+.settings-field input,.settings-field select{{width:100%;min-height:38px;border-radius:9px;border:1px solid var(--border,#1d2a38);background:#080c12;color:var(--text,#e7edf5);padding:8px 10px;font:inherit}}
+.settings-field input:focus-visible,.settings-field select:focus-visible{{outline:2px solid var(--cq-cyan,#22d3ee);outline-offset:1px}}
+.settings-field small{{font-weight:400;line-height:1.4}}
+.settings-check{{display:flex;align-items:center;gap:8px;font-size:12px;color:#cbd5e1;margin:12px 0}}
+.settings-actions{{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}}
+.settings-message{{min-height:18px;margin:10px 0 0;font-size:12px;color:var(--muted,#8ea0b5)}}
+.settings-message.ok{{color:#86efac}}.settings-message.error{{color:#fca5a5}}.settings-message.warn{{color:#fde68a}}
+.notice-box{{margin-top:12px;border:1px solid rgba(34,211,238,.25);background:rgba(34,211,238,.05);border-radius:10px;padding:10px 12px;font-size:11.5px;color:#cbd5e1;line-height:1.5}}
+@media (max-width:900px){{body{{padding-bottom:20px}}}}
+</style>
 </head>
 <body>
 {body}
