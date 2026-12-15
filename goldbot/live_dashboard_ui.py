@@ -2261,7 +2261,8 @@ function refreshQuantIntel() {
     research: '/api/v1/research/runs?limit=3',
     services: '/api/v1/system/services',
     governance: '/api/v1/governance',
-    deployment: '/api/v1/deployment'
+    deployment: '/api/v1/deployment',
+    versions: '/api/v1/system/versions'
   };
   var results = {};
   var promises = [];
@@ -2333,6 +2334,16 @@ function refreshQuantIntel() {
       renderDeployment(results.deployment.data);
     } else {
       intelText('deploymentLine', 'Deployment preview: NOT CONFIGURED \u00b7 GitHub Pages only, never live data.');
+    }
+    var headerVersion = byId('headerVersionValue');
+    if (headerVersion) {
+      if (results.versions && results.versions.ok) {
+        var vd = results.versions.data || {};
+        var buildId = (vd.build && vd.build.id) || 'unstamped';
+        headerVersion.textContent = 'v' + String(vd.application || '?') + ' \u00b7 ' + String(buildId);
+      } else {
+        headerVersion.textContent = 'UNAVAILABLE';
+      }
     }
     intelChip('intelFreshnessChip', anyOk ? ('UPDATED ' + new Date().toISOString().slice(11, 19) + 'Z') : 'UNAVAILABLE', anyOk ? 'green' : 'red');
   });
@@ -3427,12 +3438,16 @@ def _sidebar_html(active: str, *, main: bool = False) -> str:
     nav_links = "".join(
         [
             link("overview", "#overview", "/#overview", "◉", "Overview"),
-            link("live", "#chartCard", "/#chartCard", "▤", "Live market"),
-            link("intelligence", "#intelSection", "/#intelSection", "✦", "Intelligence"),
-            link("positions", "#liveTradesCard", "/#liveTradesCard", "⇅", "Positions"),
+            link("live", "#chartCard", "/#chartCard", "▤", "Live Trading"),
+            link("intelligence", "/intelligence", "/intelligence", "✦", "Market Intelligence"),
+            link("predictions", "/predictions", "/predictions", "◌", "Predictions"),
+            link("research", "/research", "/research", "⚗", "Research Lab"),
+            link("policies", "/policies", "/policies", "◎", "Adaptive Policies"),
+            link("performance", "/performance", "/performance", "▥", "Performance"),
+            link("ai", "/ai", "/ai", "✧", "AI & Models"),
             link("operations", "/operations", "/operations", "⚙", "Operations"),
-            link("settings", "/settings", "/settings", "✧", "Settings"),
             link("feedback", "/feedback", "/feedback", "✎", "Feedback"),
+            link("settings", "/settings", "/settings", "☰", "Settings"),
         ]
     )
     return (
@@ -3499,6 +3514,7 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
     <button id="killSwitchBtn" class="btn btn-kill-switch" type="button" title="EMERGENCY: flatten all XAUUSD demo positions and halt the bot">KILL SWITCH</button>
     <button id="shutdownDashboardBtn" class="btn btn-danger btn-shutdown" type="button">Shutdown Dashboard</button>
     <button id="installPwaBtn" class="btn btn-ghost" type="button" hidden title="Install the local dashboard as a desktop or phone app">Install App</button>
+    <span class="chip chip-neutral" id="headerVersionChip" title="Application version and build"><span class="chip-label">VER</span><span class="chip-value" id="headerVersionValue">—</span></span>
     <a class="btn btn-ghost" href="/settings" title="Open operator settings, including AI integration">Settings</a>
     <a class="btn btn-ghost" href="/feedback" title="Open the feedback and issues page">Feedback</a>
     <label class="override-toggle" id="overrideToggleLabel" title="TESTING ONLY: bypass macro/fusion gates and allow a bare 0.01-lot demo order">

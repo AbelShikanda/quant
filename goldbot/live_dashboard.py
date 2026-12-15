@@ -971,6 +971,16 @@ from .live_dashboard_ui import (  # noqa: E402
     render_page,
     render_settings_page,
 )
+from .workspace_ui import render_workspace_page  # noqa: E402
+
+_WORKSPACE_ROUTES = {
+    "/intelligence": "intelligence",
+    "/predictions": "predictions",
+    "/research": "research",
+    "/policies": "policies",
+    "/ai": "ai",
+    "/performance": "performance",
+}
 from .profiles import load_profile  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -2413,6 +2423,17 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001 - server must report, not crash
                 LOGGER.exception("operations page render failed")
                 body = f"operations error: {type(exc).__name__}: {exc}".encode("utf-8")
+                status = HTTPStatus.INTERNAL_SERVER_ERROR
+            self._send_html(body, status=status)
+            return
+
+        if path in _WORKSPACE_ROUTES:
+            try:
+                body = render_workspace_page(_WORKSPACE_ROUTES[path]).encode("utf-8")
+                status = HTTPStatus.OK
+            except Exception as exc:  # noqa: BLE001 - report, never crash
+                LOGGER.exception("workspace page render failed: %s", path)
+                body = f"workspace page error: {type(exc).__name__}: {exc}".encode("utf-8")
                 status = HTTPStatus.INTERNAL_SERVER_ERROR
             self._send_html(body, status=status)
             return

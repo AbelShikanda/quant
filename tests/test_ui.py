@@ -137,8 +137,22 @@ def test_modern_shell_hero_and_sidebar_are_rendered() -> None:
     page = render_page({}, refresh_seconds=0)
     assert 'class="cq-sidebar"' in page
     assert 'aria-label="Desk sections"' in page
-    for href in ("#overview", "#chartCard", "#intelSection", "#liveTradesCard", "/operations", "/settings", "/feedback"):
+    for href in (
+        "#overview",
+        "#chartCard",
+        "/intelligence",
+        "/predictions",
+        "/research",
+        "/policies",
+        "/performance",
+        "/ai",
+        "/operations",
+        "/settings",
+        "/feedback",
+    ):
         assert f'href="{href}"' in page
+    assert 'id="headerVersionChip"' in page
+    assert "/api/v1/system/versions" in page
     assert 'class="cq-hero"' in page
     for node_id in (
         "heroDecision",
