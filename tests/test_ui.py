@@ -37,6 +37,7 @@ def test_intelligence_section_has_honest_default_states_and_live_endpoints() -> 
         "servicesCard",
         "servicesList",
         "governanceLine",
+        "deploymentLine",
         "intelFreshnessChip",
         "authorityChip",
     ):
@@ -60,6 +61,7 @@ def test_intelligence_section_has_honest_default_states_and_live_endpoints() -> 
         "/api/v1/research/runs?limit=3",
         "/api/v1/system/services",
         "/api/v1/governance",
+        "/api/v1/deployment",
     ):
         assert endpoint in page
     assert "refreshQuantIntel" in page

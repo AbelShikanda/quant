@@ -36,10 +36,13 @@ Quick checks: `python -m pytest -q`; `python -m goldbot.policies list`;
 
 ### Static GitHub Pages preview
 
-`python tools/build_pages.py --out dist/pages` builds a sanitized, no-JavaScript project preview with
-no ledger/account/AI data. The `pages` GitHub Actions workflow uploads it as a Pages artifact and
-deploys it with official Actions. The repository's Pages URL remains `null` in `config/version.yaml`
-until it is verified through the GitHub API; this repository does not invent a URL.
+`python tools/build_public_site.py --out dist/pages` builds a sanitized, no-JavaScript project
+preview with no ledger/account/AI data, and `python tools/verify_public_site.py dist/pages` scans
+the output for forbidden files/markers. The `.github/workflows/github-pages.yml` workflow uploads it
+as a Pages artifact and deploys it with official Actions. The repository's Pages URL remains `null`
+in `config/version.yaml` until it is verified through the GitHub API; this repository does not invent
+a URL. `/api/v1/deployment` reports the honest three-state deployment status
+(`NOT_CONFIGURED` / `CONFIGURED_UNVERIFIED` / `VERIFIED`) from `goldbot/deployment.py`.
 
 PWA/HTTPS details: `docs/deployment/pwa_install.md`.
 

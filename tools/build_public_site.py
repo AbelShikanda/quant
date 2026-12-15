@@ -14,6 +14,7 @@ import argparse
 import hashlib
 import html
 import json
+import os
 import shutil
 import sys
 from datetime import datetime, timezone
@@ -21,8 +22,12 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WEB_DIR = REPO_ROOT / "goldbot" / "web"
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+TOOLS_DIR = REPO_ROOT / "tools"
+for _path in (str(REPO_ROOT), str(TOOLS_DIR)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+from verify_public_site import VerifyError, verify_tree  # noqa: E402
 
 FORBIDDEN_MARKERS = (
     "C:\\",
@@ -142,7 +147,7 @@ def _landing(meta: dict[str, object], build_id: str) -> str:
   <div>{_badge('DEMO ONLY', 'gold')}{_badge('XAUUSD', 'cyan')}{_badge('LONG ONLY', 'purple')}{_badge('M15 · H4', 'green')}</div>
 </header>
 
-<div class="notice" role="note"><strong>Static preview.</strong> This page contains no live account data, positions, balances, P&amp;L, prices, model confidence or trade signals. It is an informational project showcase, not investment advice. The live dashboard runs only on loopback on the owner's machine.</div>
+<div class="notice" role="note"><strong>PUBLIC PREVIEW — LIVE DATA REQUIRES THE LOCAL QUANTMENT APPLICATION.</strong> This static preview contains no live account data, positions, balances, P&amp;L, prices, model confidence or trade signals. It is an informational project showcase, not investment advice. The live dashboard runs only on loopback on the owner's machine.</div>
 
 <section>
   <h2>What this project is</h2>
@@ -224,7 +229,7 @@ def _preview(build_id: str) -> str:
   <div><a href="../">← Project overview</a></div>
 </header>
 
-<div class="notice" role="note"><strong>ILLUSTRATIVE ONLY — NOT LIVE DATA.</strong> This preview exists to show layout, identity and honest state vocabulary. It contains no prices, balances, positions, probabilities, confidence scores, hit rates or trade signals. Buttons and forms from the live dashboard are intentionally absent.</div>
+<div class="notice" role="note"><strong>PUBLIC PREVIEW — LIVE DATA REQUIRES THE LOCAL QUANTMENT APPLICATION.</strong> <strong>ILLUSTRATIVE ONLY — NOT LIVE DATA.</strong> This static preview exists to show layout, identity and honest state vocabulary. It contains no prices, balances, positions, probabilities, confidence scores, hit rates or trade signals. Buttons and forms from the live dashboard are intentionally absent.</div>
 
 <section>
   <h2>Manager orb &amp; identity</h2>
@@ -309,17 +314,26 @@ def build(out_dir: Path) -> dict[str, object]:
         if not source.exists():
             raise BuildError(f"missing PWA icon: {source}")
         shutil.copyfile(source, assets / name)
+    timestamp = datetime.now(timezone.utc)
+    source_date_epoch = os.environ.get("SOURCE_DATE_EPOCH")
+    if source_date_epoch:
+        try:
+            timestamp = datetime.fromtimestamp(int(source_date_epoch), timezone.utc)
+        except (ValueError, OSError, OverflowError):
+            timestamp = datetime.now(timezone.utc)
     manifest = {
         "static_preview": True,
+        "preview": True,
         "live_data": False,
         "application": meta.get("application"),
         "api": meta.get("api"),
         "scope": meta.get("scope"),
         "build": build_info,
         "pages_url": (meta.get("pages") or {}).get("url") if isinstance(meta.get("pages"), dict) else None,
-        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "generated_at_utc": timestamp.isoformat(),
         "note": "Sanitized static preview. No ledger/account/AI data is included.",
     }
+    _write(out_dir / "version.json", json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     _write(out_dir / "build.json", json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     text_files = [
         out_dir / "index.html",
@@ -329,9 +343,13 @@ def build(out_dir: Path) -> dict[str, object]:
     digest = hashlib.sha256()
     for path in text_files:
         digest.update(path.read_bytes())
+    try:
+        verified = verify_tree(out_dir)
+    except VerifyError as exc:
+        raise BuildError(f"public-site verification failed: {exc}") from exc
     return {
         "out": str(out_dir),
-        "files": [str(path.relative_to(out_dir)) for path in sorted(out_dir.rglob("*")) if path.is_file()],
+        "files": verified,
         "content_hash": digest.hexdigest(),
         "build_id": build_id,
         "pages_url": manifest["pages_url"],

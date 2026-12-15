@@ -4,11 +4,12 @@ on:
   push:
     branches: ["main"]
     paths:
-      - "tools/build_pages.py"
+      - "tools/build_public_site.py"
+      - "tools/verify_public_site.py"
       - "goldbot/version.py"
       - "goldbot/web/**"
       - "config/version.yaml"
-      - ".github/workflows/pages.yml"
+      - ".github/workflows/github-pages.yml"
   workflow_dispatch:
 
 permissions:
@@ -31,7 +32,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Build sanitized static preview
-        run: python tools/build_pages.py --out dist/pages
+        run: python tools/build_public_site.py --out dist/pages
+      - name: Verify public-site artefact
+        run: python tools/verify_public_site.py dist/pages
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

@@ -66,6 +66,7 @@ def test_service_worker_never_caches_sensitive_or_live_state() -> None:
     assert "url.pathname.indexOf('/api/')" in source
     assert "fetch(request)" in source
     assert "caches.match('/offline.html')" in source
+    assert "event.data.type === 'SKIP_WAITING'" in source
     # Shell precache must not include live HTML or API routes.
     shell_block = source.split("const SHELL_ASSETS = [", 1)[1].split("];", 1)[0]
     assert "'/'" not in shell_block
@@ -93,6 +94,9 @@ def test_dashboard_page_declares_pwa_shell_and_registers_worker() -> None:
     assert "beforeinstallprompt" in page
     assert "navigator.serviceWorker.register('/sw.js'" in page
     assert "scope: '/'" in page
+    assert 'id="pwaUpdateBanner"' in page
+    assert 'id="pwaUpdateBtn"' in page
+    assert "SKIP_WAITING" in page
 
 
 def test_pwa_static_endpoints_and_csp(tmp_path: Path) -> None:
@@ -114,10 +118,15 @@ def test_pwa_static_endpoints_and_csp(tmp_path: Path) -> None:
             assert response.headers["Content-Type"].startswith("text/javascript")
             assert response.headers["Service-Worker-Allowed"] == "/"
             assert "no-store" in response.headers["Cache-Control"]
-        with urllib.request.urlopen(base + "/offline.html", timeout=5) as response:
-            html = response.read().decode("utf-8")
-            assert "Dashboard server unreachable" in html
-            assert response.headers["Content-Security-Policy"].find("default-src 'none'") == 0
+        for offline_path in ("/offline", "/offline.html"):
+            with urllib.request.urlopen(base + offline_path, timeout=5) as response:
+                html = response.read().decode("utf-8")
+                assert "Dashboard server unreachable" in html
+                assert response.headers["Content-Security-Policy"].find("default-src 'none'") == 0
+        with urllib.request.urlopen(base + "/favicon.ico", timeout=5) as response:
+            assert response.status == 200
+            assert response.headers["Content-Type"] == "image/png"
+            assert response.read()[:8] == b"\x89PNG\r\n\x1a\n"
         with urllib.request.urlopen(base + "/assets/icon-192.png", timeout=5) as response:
             assert response.headers["Content-Type"] == "image/png"
             assert response.read()[:8] == b"\x89PNG\r\n\x1a\n"

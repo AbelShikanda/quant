@@ -36,6 +36,7 @@ from goldbot import api_v1 as _api_v1
 from goldbot import feedback as _feedback
 from goldbot import snapshot as _snapshot
 from goldbot import version as _version
+from goldbot import deployment as _deployment
 from goldbot import governance as _governance
 from goldbot.intelligence import service as _intelligence_service
 from goldbot.policies import registry as _policy_registry
@@ -61,6 +62,7 @@ CSP = (
     "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 )
 WEB_ROOT = Path(__file__).resolve().parent / "web"
+MAX_REQUEST_BODY_BYTES = 8 * 1024 * 1024
 _PWA_ASSETS = {
     "icon-192.png": "image/png",
     "icon-512.png": "image/png",
@@ -2105,6 +2107,40 @@ def _payload_flag(payload: dict[str, Any], key: str, *, default: bool = True) ->
     return bool(value)
 
 
+def _execute_precondition(state: dict[str, Any], *, override: bool = False) -> list[str]:
+    """Server-side mirror of the dashboard's Execute preconditions.
+
+    The guarded ``demo-send`` CLI still runs the authoritative broker preflight;
+    this gate prevents the endpoint from spawning it for a stale or non-actionable
+    dashboard state. ``override`` is the explicit demo-only bypass already shown
+    in the UI as a warning banner.
+    """
+    if override:
+        return []
+    problems: list[str] = []
+    if not isinstance(state, dict) or state.get("ok") is False:
+        problems.append("ledger state unavailable")
+        state = state if isinstance(state, dict) else {}
+    if state.get("stale"):
+        problems.append("ledger state is stale")
+    decision = state.get("latest_decision") or {}
+    decision_type = decision.get("decision_type") if isinstance(decision, dict) else None
+    if not decision_type:
+        problems.append("no decision recorded; run the agent first")
+    elif decision_type != "ENTER_LONG":
+        problems.append(f"latest decision is {decision_type}, not ENTER_LONG")
+    fusion = state.get("fusion") or {}
+    if not isinstance(fusion, dict) or not fusion.get("entry_candidate"):
+        problems.append("fusion entry_candidate is false")
+    if state.get("kill_switch"):
+        problems.append("kill switch is engaged")
+    if state.get("daily_halt"):
+        problems.append("daily loss halt is engaged")
+    if state.get("max_drawdown_halt"):
+        problems.append("max drawdown halt is engaged")
+    return problems
+
+
 def _start_agent(
     server: "LiveDashboardServer",
     *,
@@ -2327,8 +2363,16 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
             )
             return
 
-        if path == "/offline.html":
+        if path in {"/offline", "/offline.html"}:
             self._send_static_file("offline.html", "text/html; charset=utf-8")
+            return
+
+        if path == "/favicon.ico":
+            self._send_static_file(
+                "icon-192.png",
+                "image/png",
+                cache_control="public, max-age=86400",
+            )
             return
 
         if path.startswith("/assets/"):
@@ -2451,6 +2495,21 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
                     self,
                     HTTPStatus.INTERNAL_SERVER_ERROR,
                     _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="services_failed"),
+                )
+            return
+
+        if path == "/api/v1/deployment":
+            try:
+                query = parse_qs(urlparse(self.path).query)
+                verify = (query.get("verify") or ["0"])[0].lower() in {"1", "true", "yes"}
+                payload = _deployment.deployment_api_payload(verify=verify)
+                _json_response(self, HTTPStatus.OK, _api_v1.envelope(payload))
+            except Exception as exc:  # noqa: BLE001 - report, never crash the dashboard
+                LOGGER.exception("deployment status read failed")
+                _json_response(
+                    self,
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="deployment_failed"),
                 )
             return
 
@@ -2627,14 +2686,6 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
             _json_response(self, HTTPStatus.OK, {"v": 1, "ok": True, "read_only": True, "no_mt5_connection": True, "feedback_store": "local sqlite (separate from ledger)"})
             return
 
-        if path == "/favicon.ico":
-            try:
-                self.send_response(HTTPStatus.NO_CONTENT)
-                self.end_headers()
-            except _CLIENT_DISCONNECT_ERRORS:
-                LOGGER.debug("client disconnected before the favicon response completed")
-            return
-
         self._send_text(b"not found", status=HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
@@ -2647,7 +2698,14 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
             _json_response(self, HTTPStatus.FORBIDDEN, {"v": 1, "ok": False, "error": "cross-origin request rejected"})
             return
 
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            _json_response(self, HTTPStatus.BAD_REQUEST, {"v": 1, "ok": False, "error": "invalid Content-Length"})
+            return
+        if length < 0 or length > MAX_REQUEST_BODY_BYTES:
+            _json_response(self, HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"v": 1, "ok": False, "error": "request body too large"})
+            return
         try:
             body = self.rfile.read(length) if length else b""
             payload = json.loads(body) if body else {}
@@ -2671,6 +2729,37 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
             if phrase != "SEND DEMO ORDER":
                 _json_response(self, HTTPStatus.BAD_REQUEST, {"v": 1, "ok": False, "error": "confirm must be SEND DEMO ORDER"})
                 return
+            override = bool(payload.get("override") or False)
+            try:
+                state = load_state(self.server.ledger_path, max_rows=1)
+            except Exception as exc:  # noqa: BLE001 - never execute without a precondition check
+                _json_response(
+                    self,
+                    HTTPStatus.CONFLICT,
+                    {
+                        "v": 1,
+                        "ok": False,
+                        "code": "precondition_failed",
+                        "error": "execution precondition failed",
+                        "problems": [f"could not read ledger state: {type(exc).__name__}"],
+                    },
+                )
+                return
+            problems = _execute_precondition(state, override=override)
+            if problems:
+                _append_log("WARN", f"execute rejected by server precondition: {'; '.join(problems)}")
+                _json_response(
+                    self,
+                    HTTPStatus.CONFLICT,
+                    {
+                        "v": 1,
+                        "ok": False,
+                        "code": "precondition_failed",
+                        "error": "execution precondition failed",
+                        "problems": problems,
+                    },
+                )
+                return
             cmd = _demo_send_command(
                 profile_rel=self.server.profile,
                 macro_dir=self.server.macro_dir,
@@ -2678,7 +2767,7 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
                 manifest_rel=self.server.manifest_rel,
                 broker_utc_offset_minutes=self.server.broker_utc_offset_minutes,
                 expected_login=self.server.expected_login,
-                override=bool(payload.get("override") or False),
+                override=override,
             )
             _AGENT_LOG.clear()
             _AGENT_LOG.append(f"[INFO] spawning guarded demo order: {' '.join(cmd)}")

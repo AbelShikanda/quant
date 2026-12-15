@@ -233,11 +233,14 @@ dependency.
   authentication layer and must not be exposed to a network.
 - Each request opens a fresh SQLite connection with `mode=ro` and `PRAGMA query_only=ON`. The
   dashboard never creates, migrates, or writes the ledger.
-- The dashboard does not import MetaTrader5, connect to the broker, place orders, or mutate scope.
-  The bot process remains the only writer and the only MT5 client.
-- `/` renders a self-contained HTML page with a meta-refresh interval. `/api/state` returns the same
-  JSON-safe state, and `/health` returns a minimal liveness payload. There is no JavaScript and no
-  external asset dependency.
+- The dashboard never imports MetaTrader5, connects to the broker, calls `order_send`, or mutates
+  scope. Guarded demo actions are spawned as CLI processes after explicit confirmation and a
+  server-side execution precondition; the bot process remains the only writer and the only MT5 client.
+- `/` renders a self-contained HTML page with inline CSS/JS, an SSE stream with polling fallback, and
+  the versioned read-only `/api/v1/*` endpoints. `/health` returns a minimal liveness payload and
+  `/feedback` is a separate local SQLite issue log. There are no external CDN/font/asset dependencies.
+  The PWA shell is served from `/manifest.webmanifest`, `/sw.js`, `/offline`, and `/assets/*`; the
+  service worker never caches `/`, `/feedback`, `/health` or `/api/*`.
 - A missing ledger is reported as a waiting state; it is not created. Missing tables are reported as
   warnings rather than crashing the server.
 - A run with `finished_at_utc` is shown as completed and is not marked stale. An active run is marked

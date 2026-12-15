@@ -2198,6 +2198,18 @@ function renderServices(data, governance) {
   }
 }
 
+function renderDeployment(data) {
+  var status = String(data.status || 'NOT_CONFIGURED').toUpperCase();
+  var line = 'Deployment preview: ' + status;
+  if (status === 'VERIFIED' && data.url) {
+    line += ' \u00b7 ' + String(data.url);
+  } else if (data.reason) {
+    line += ' \u00b7 ' + String(data.reason);
+  }
+  line += ' \u00b7 GitHub Pages only, never live data.';
+  intelText('deploymentLine', line);
+}
+
 function refreshQuantIntel() {
   var paths = {
     intelligence: '/api/v1/intelligence/latest',
@@ -2207,7 +2219,8 @@ function refreshQuantIntel() {
     coverage: '/api/v1/market/snapshot',
     research: '/api/v1/research/runs?limit=3',
     services: '/api/v1/system/services',
-    governance: '/api/v1/governance'
+    governance: '/api/v1/governance',
+    deployment: '/api/v1/deployment'
   };
   var results = {};
   var promises = [];
@@ -2268,6 +2281,11 @@ function refreshQuantIntel() {
       intelChip('servicesStatus', 'UNAVAILABLE', 'neutral');
       intelRows('servicesList', [['services', results.services ? results.services.error : 'no response']]);
     }
+    if (results.deployment && results.deployment.ok) {
+      renderDeployment(results.deployment.data);
+    } else {
+      intelText('deploymentLine', 'Deployment preview: NOT CONFIGURED \u00b7 GitHub Pages only, never live data.');
+    }
     intelChip('intelFreshnessChip', anyOk ? ('UPDATED ' + new Date().toISOString().slice(11, 19) + 'Z') : 'UNAVAILABLE', anyOk ? 'green' : 'red');
   });
 }
@@ -2295,12 +2313,42 @@ function wirePwaInstall() {
   });
 }
 
+function offerPwaUpdate(worker) {
+  if (!worker) { return; }
+  var banner = byId('pwaUpdateBanner');
+  var button = byId('pwaUpdateBtn');
+  if (!banner || !button) { return; }
+  banner.hidden = false;
+  button.onclick = function () {
+    banner.hidden = true;
+    worker.postMessage({ type: 'SKIP_WAITING' });
+  };
+}
+
 function registerPwa() {
   var localHost = window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
   if (window.location.protocol !== 'https:' && !localHost) { return; }
   if (!('serviceWorker' in navigator)) { return; }
-  navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () {
+  navigator.serviceWorker.register('/sw.js', { scope: '/' }).then(function (registration) {
+    if (registration.waiting && navigator.serviceWorker.controller) {
+      offerPwaUpdate(registration.waiting);
+    }
+    registration.addEventListener('updatefound', function () {
+      var worker = registration.installing;
+      if (!worker) { return; }
+      worker.addEventListener('statechange', function () {
+        if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+          offerPwaUpdate(worker);
+        }
+      });
+    });
+  }).catch(function () {
     // Offline support is optional; the dashboard remains fully usable without it.
+  });
+  navigator.serviceWorker.addEventListener('controllerchange', function () {
+    if (window._pwaReloading) { return; }
+    window._pwaReloading = true;
+    window.location.reload();
   });
 }
 
@@ -2766,6 +2814,9 @@ h1,h2,h3{margin:0;font-weight:700}
 .toast.show{display:block}
 .conn-banner{position:fixed;top:0;left:0;right:0;z-index:120;display:none;align-items:center;justify-content:center;gap:10px;padding:8px 16px;background:#450a0a;border-bottom:1px solid #b91c1c;color:#fecaca;font-size:12px;font-weight:700;letter-spacing:.02em;box-shadow:0 4px 18px rgba(0,0,0,.55);text-align:center}
 .conn-banner.show{display:flex}
+.conn-banner[hidden]{display:none !important}
+.pwa-update{background:#082f2a;border-bottom-color:#0f766e;color:#a5f3fc}
+.pwa-update .conn-meta{color:#67e8f9}
 body.conn-lost{padding-top:42px}
 .conn-dot{width:9px;height:9px;border-radius:50%;background:currentColor;box-shadow:0 0 9px currentColor;flex:0 0 auto;animation:connPulse 1.1s ease-in-out infinite}
 @keyframes connPulse{0%,100%{opacity:1}50%{opacity:.35}}
@@ -3205,6 +3256,11 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
   <span id="connBannerText">Dashboard server unreachable — this page is stale. The bot may still be running.</span>
   <span id="connBannerMeta" class="conn-meta"></span>
 </div>
+<div id="pwaUpdateBanner" class="conn-banner pwa-update" role="status" aria-live="polite" hidden>
+  <span>A new dashboard shell is ready.</span>
+  <button id="pwaUpdateBtn" class="btn btn-ghost btn-small" type="button">Reload to update</button>
+  <span class="conn-meta">The update is applied only when you choose it.</span>
+</div>
 <header class="state-strip" role="banner">
   <div class="brand">
     <span class="logo"></span>
@@ -3600,6 +3656,7 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
       <div class="intel-card-head"><h3 class="intel-card-title">Services &amp; Governance</h3><span class="intel-chip tone-neutral" id="servicesStatus">PENDING</span></div>
       <ul class="intel-list" id="servicesList"><li class="intel-row"><span class="intel-key">services</span><span class="intel-val">PENDING</span></li></ul>
       <p class="intel-meta" id="governanceLine">AI cannot execute · deterministic engine owns entries, exits, sizing, SL/TP and risk.</p>
+      <p class="intel-meta" id="deploymentLine">Deployment preview: NOT CONFIGURED · GitHub Pages only, never live data.</p>
     </article>
   </div>
   <p class="intel-footnote" id="intelFootnote">States are reported honestly: NOT CONFIGURED, STALE, PENDING or UNAVAILABLE are shown rather than estimated values. Intelligence output is advisory and can never place, block, size or exit a trade.</p>
