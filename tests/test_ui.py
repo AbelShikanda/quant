@@ -133,6 +133,30 @@ def test_mobile_bottom_navigation_has_five_accessible_touch_targets() -> None:
     assert "overflow-x:hidden" in page
 
 
+def test_modern_shell_hero_and_sidebar_are_rendered() -> None:
+    page = render_page({}, refresh_seconds=0)
+    assert 'class="cq-sidebar"' in page
+    assert 'aria-label="Desk sections"' in page
+    for href in ("#overview", "#chartCard", "#intelSection", "#liveTradesCard", "/operations", "/settings", "/feedback"):
+        assert f'href="{href}"' in page
+    assert 'class="cq-hero"' in page
+    for node_id in (
+        "heroDecision",
+        "heroEquity",
+        "heroPnl",
+        "heroPositions",
+        "heroAI",
+        "heroSession",
+    ):
+        assert f'id="{node_id}"' in page
+    # Hero values are populated from real state only; default text is honest placeholder.
+    assert 'id="heroDecision">WAITING<' in page
+    assert 'id="heroAI">PENDING<' in page
+    assert "byId('heroDecision')" in page
+    assert "heroAIMeta" in page
+    assert "setup-grid" in page
+
+
 def test_feedback_surface_keeps_its_contract_and_gains_identity() -> None:
     page = render_feedback_page()
     assert "GOLD BOT" in page

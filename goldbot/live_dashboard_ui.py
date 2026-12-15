@@ -1003,6 +1003,37 @@ function updateState(data) {
   byId('riskChipValue').textContent = 'DD ' + drawdownText + ' KILL ' + (killSwitch ? 'ON' : 'off');
   byId('riskChip').className = 'chip chip-' + (killSwitch ? 'red' : 'green');
 
+  // Modern overview hero — values come only from persisted state (honest placeholders when missing).
+  var heroDecision = byId('heroDecision');
+  if (heroDecision) {
+    var heroType = decision.decision_type || 'WAITING';
+    heroDecision.textContent = heroType;
+    var heroDecisionSub = decision.as_of_utc ? ('as of ' + String(decision.as_of_utc).slice(11, 16) + 'Z') : 'No decision loaded yet.';
+    if (decision.combined_score != null) { heroDecisionSub += ' · score ' + fmtScore(decision.combined_score); }
+    if (s.gate_blocker) { heroDecisionSub += ' · ' + s.gate_blocker; }
+    byId('heroDecisionSub').textContent = heroDecisionSub;
+    var heroDecisionCard = byId('heroDecisionCard');
+    if (heroDecisionCard) {
+      heroDecisionCard.setAttribute('data-tone', heroType === 'ENTER_LONG' ? 'green' : ((heroType === 'EXIT' || heroType === 'NO_TRADE') ? 'amber' : 'neutral'));
+    }
+    var equityValue = s.equity != null ? s.equity : s.initial_equity;
+    byId('heroEquity').textContent = equityValue == null ? '—' : fmtNum(equityValue, 2);
+    byId('heroEquitySub').textContent = (s.mode ? String(s.mode).replace(/_/g, ' ') : 'unknown mode') + ' · ' + (s.account_profile || 'n/a');
+    var dailyPnl = s.daily_pnl;
+    byId('heroPnl').textContent = dailyPnl == null ? '—' : ((Number(dailyPnl) >= 0 ? '+' : '') + fmtNum(dailyPnl, 2));
+    byId('heroPnl').style.color = dailyPnl == null ? '' : (Number(dailyPnl) >= 0 ? '#86efac' : '#fca5a5');
+    var heroPnlCard = byId('heroPnlCard');
+    if (heroPnlCard) { heroPnlCard.setAttribute('data-tone', dailyPnl == null ? 'neutral' : (Number(dailyPnl) >= 0 ? 'green' : 'red')); }
+    byId('heroPnlSub').textContent = 'Drawdown ' + drawdownText + ' · daily halt ' + (s.daily_halt ? 'ON' : 'off');
+    var heroOpenPositions = s.open_positions || [];
+    byId('heroPositions').textContent = String(heroOpenPositions.length);
+    byId('heroPositionsSub').textContent = heroOpenPositions.length
+      ? (String(heroOpenPositions[0].side || 'LONG') + ' ' + fmtNum(heroOpenPositions[0].volume, 2) + ' @ ' + fmtNum(heroOpenPositions[0].open_price, 2))
+      : 'Flat · no open exposure';
+    byId('heroSession').textContent = String(s.mode || 'unknown').toUpperCase().replace(/_/g, ' ');
+    byId('heroSessionSub').textContent = (running ? 'Agent running' : 'Agent stopped') + ' · loopback · DEMO ONLY';
+  }
+
   var profile = (s.account_profile || 'n/a').toUpperCase();
   var profileChip = document.querySelector('.chip-amber');
   if (profileChip) {
@@ -2051,6 +2082,16 @@ function renderIntelligence(data) {
   var freshness = String(data.freshness || '').toUpperCase();
   intelChip('intelStatus', freshness ? status + ' \u00b7 ' + freshness : status, intelTone(status));
   var assessment = data.assessment || null;
+  var heroAI = byId('heroAI');
+  if (heroAI) {
+    var heroOk = status === 'OK' && assessment && assessment.status === 'OK';
+    heroAI.textContent = heroOk ? 'ACTIVE' : (status === 'OK' ? 'DEGRADED' : status.replace(/_/g, ' '));
+    byId('heroAIMeta').textContent = heroOk
+      ? ('Advisory · ' + (assessment.model_id || 'model') + ' · cannot execute')
+      : ('Advisory only · ' + intelReason(data));
+    var heroAICard = byId('heroAICard');
+    if (heroAICard) { heroAICard.setAttribute('data-tone', heroOk ? 'purple' : (status === 'OK' ? 'amber' : 'neutral')); }
+  }
   if (status === 'OK' && assessment && assessment.status === 'OK') {
     intelText('intelSummary', assessment.summary || 'Assessment recorded with no summary text.');
     var factors = assessment.factors || [];
@@ -2244,6 +2285,13 @@ function refreshQuantIntel() {
       intelText('intelSummary', 'UNAVAILABLE \u2014 ' + (results.intelligence ? results.intelligence.error : 'no response'));
       intelText('intelMeta', 'No current assessment presented as live.');
       intelRows('intelFactors', []);
+      var heroAIFailed = byId('heroAI');
+      if (heroAIFailed) {
+        heroAIFailed.textContent = 'UNAVAILABLE';
+        byId('heroAIMeta').textContent = 'Advisory only · cannot execute';
+        var heroAIFailedCard = byId('heroAICard');
+        if (heroAIFailedCard) { heroAIFailedCard.setAttribute('data-tone', 'neutral'); }
+      }
     }
     if (results.predictions && results.predictions.ok) {
       anyOk = true;
@@ -3239,6 +3287,71 @@ body.conn-lost{padding-top:42px}
   .layout{grid-template-columns:minmax(0,1fr) !important}
   .table-wrap,table{max-width:100%}
 }
+
+/* Modern desk presentation layer (cascades over legacy styles). */
+html{scroll-behavior:smooth}
+body{background:radial-gradient(1100px 600px at 12% -8%,rgba(34,211,238,.10),transparent 58%),radial-gradient(900px 520px at 92% 0%,rgba(168,85,247,.11),transparent 55%),radial-gradient(900px 700px at 50% 105%,rgba(246,196,83,.05),transparent 60%),#05070c !important;font-family:"Inter","Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif !important;letter-spacing:-.005em}
+.panel,.state-strip,.cq-hero-card{transition:border-color .2s ease,box-shadow .2s ease,transform .2s ease}
+.panel{background:linear-gradient(160deg,rgba(15,22,33,.92),rgba(8,12,19,.94)) !important;border:1px solid rgba(148,163,184,.14) !important;border-radius:18px !important;box-shadow:0 18px 42px rgba(0,0,0,.26),inset 0 1px 0 rgba(255,255,255,.035) !important;backdrop-filter:blur(14px)}
+.panel:hover{border-color:rgba(148,163,184,.24) !important}
+.cq-sidebar{display:none;position:fixed;top:0;left:0;bottom:0;width:232px;z-index:100;flex-direction:column;gap:20px;padding:22px 16px;background:linear-gradient(180deg,rgba(8,12,19,.97),rgba(5,8,13,.98));border-right:1px solid rgba(148,163,184,.13);box-shadow:16px 0 44px rgba(0,0,0,.24)}
+@media (min-width:1101px){body{padding-left:232px}.cq-sidebar{display:flex}}
+.cq-side-brand{display:flex;align-items:center;gap:11px;text-decoration:none;color:var(--text,#e7edf5)}
+.cq-side-mark{width:38px;height:38px;flex:0 0 38px;border-radius:50%;border:2px solid #f6c453;background:radial-gradient(circle at 38% 32%,#fff,#a855f7 42%,#22d3ee 78%,#12051f);box-shadow:0 0 22px rgba(34,211,238,.3),inset 0 0 14px rgba(168,85,247,.45)}
+.cq-side-brand-text{display:flex;flex-direction:column;line-height:1.15}
+.cq-side-brand-text strong{font-size:15px;letter-spacing:.02em}
+.cq-side-brand-text small{font-size:10px;color:#8ea0b5;letter-spacing:.08em;text-transform:uppercase;margin-top:3px}
+.cq-side-nav{display:flex;flex-direction:column;gap:3px}
+.cq-side-nav a{display:flex;align-items:center;min-height:38px;padding:8px 11px;border-radius:10px;color:#aab8ca;text-decoration:none;font-size:12.5px;font-weight:600;border:1px solid transparent}
+.cq-side-nav a:hover,.cq-side-nav a:focus-visible{color:#f8fafc;background:rgba(34,211,238,.08);border-color:rgba(34,211,238,.2)}
+.cq-side-foot{margin-top:auto;display:flex;flex-direction:column;gap:8px;border-top:1px solid rgba(148,163,184,.12);padding-top:14px}
+.cq-side-foot p{margin:0;color:#7f92a8;font-size:10.5px;line-height:1.5}
+.state-strip{position:sticky !important;top:10px !important;z-index:95 !important;width:min(1640px,calc(100% - 32px)) !important;margin:10px auto 0 !important;padding:12px 16px !important;border-radius:18px !important;background:rgba(7,11,18,.84) !important;border:1px solid rgba(148,163,184,.15) !important;box-shadow:0 16px 40px rgba(0,0,0,.32) !important;backdrop-filter:blur(18px) saturate(140%) !important;gap:14px !important}
+.brand .logo{width:40px;height:40px;border-radius:50%;border:2px solid #f6c453;background:radial-gradient(circle at 38% 32%,#fff,#a855f7 42%,#22d3ee 78%,#12051f);box-shadow:0 0 22px rgba(34,211,238,.35),inset 0 0 14px rgba(168,85,247,.4)}
+.brand-text h1{font-size:22px;font-weight:800;letter-spacing:-.01em;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.brand-text p{color:#8ea0b5;font-size:11px;margin-top:3px}
+.controls{gap:7px !important;align-items:center !important}
+.controls .btn,.controls .override-toggle{min-height:36px;border-radius:10px;font-size:11.5px;font-weight:700;padding:7px 11px}
+.controls .btn-primary{background:linear-gradient(135deg,rgba(34,211,238,.24),rgba(34,211,238,.12));border-color:rgba(34,211,238,.45);color:#cffafe}
+.controls .btn-danger{background:rgba(239,68,68,.10);border-color:rgba(239,68,68,.32);color:#fecaca}
+.controls .btn-kill-switch{background:linear-gradient(135deg,rgba(239,68,68,.28),rgba(185,28,28,.2));border-color:rgba(239,68,68,.55);color:#fff}
+.controls .btn-ghost{background:rgba(15,23,42,.45);border-color:rgba(148,163,184,.16);color:#cbd5e1}
+.controls .btn:hover,.controls .override-toggle:hover{border-color:rgba(34,211,238,.45);transform:translateY(-1px)}
+.cq-hero{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;width:min(1640px,calc(100% - 32px));margin:12px auto 0;scroll-margin-top:96px}
+.cq-hero-card{position:relative;overflow:hidden;padding:14px 15px 13px;border-radius:16px;background:linear-gradient(160deg,rgba(16,24,36,.9),rgba(8,12,19,.92));border:1px solid rgba(148,163,184,.13);box-shadow:0 14px 32px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,.035)}
+.cq-hero-card::before{content:"";position:absolute;left:0;top:0;right:0;height:2px;background:linear-gradient(90deg,transparent,rgba(34,211,238,.55),transparent)}
+.cq-hero-card[data-tone="green"]::before{background:linear-gradient(90deg,transparent,rgba(34,197,94,.75),transparent)}
+.cq-hero-card[data-tone="red"]::before{background:linear-gradient(90deg,transparent,rgba(239,68,68,.8),transparent)}
+.cq-hero-card[data-tone="amber"]::before{background:linear-gradient(90deg,transparent,rgba(245,158,11,.75),transparent)}
+.cq-hero-card[data-tone="purple"]::before{background:linear-gradient(90deg,transparent,rgba(168,85,247,.75),transparent)}
+.cq-hero-label{font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#8093a8}
+.cq-hero-value{margin-top:7px;font-size:21px;font-weight:800;letter-spacing:-.02em;color:#f1f5f9;line-height:1.15;overflow-wrap:anywhere}
+.cq-hero-sub{margin-top:5px;font-size:10.5px;color:#8ea0b5;line-height:1.4;overflow-wrap:anywhere}
+.top-panel-row{display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:12px !important;width:min(1640px,calc(100% - 32px));margin:12px auto 0 !important;align-items:start}
+.top-panel-row>.panel{margin:0 !important;padding:13px 15px !important}
+.setup-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:12px;width:min(1640px,calc(100% - 32px));margin:12px auto 0;align-items:start}
+.setup-grid>.panel{margin:0 !important;padding:16px 18px !important}
+.layout{grid-template-columns:290px minmax(0,1fr) 330px !important;gap:14px !important;width:min(1640px,calc(100% - 32px)) !important;max-width:none !important;margin:14px auto !important;padding:0 !important;align-items:start}
+.layout>.panel,.center>.panel{margin:0 0 14px !important}
+.layout section,.panel{scroll-margin-top:96px}
+.node-panel{padding:16px !important}
+.manager-card{background:radial-gradient(circle at 50% 22%,rgba(168,85,247,.18),transparent 56%),linear-gradient(180deg,rgba(17,24,39,.95),rgba(7,11,18,.97)) !important;border:1px solid rgba(168,85,247,.24) !important;border-radius:18px !important;box-shadow:inset 0 1px 0 rgba(255,255,255,.04),0 18px 44px rgba(0,0,0,.3)}
+.center{gap:14px !important}
+.chart-card,.live-trades-card,.opportunity-card{padding:16px !important}
+.terminal-panel{background:linear-gradient(180deg,rgba(8,13,21,.98),rgba(4,7,12,.98)) !important;padding:16px !important}
+.terminal-panel pre{background:rgba(2,6,12,.7) !important;border:1px solid rgba(148,163,184,.1) !important;border-radius:12px !important;padding:12px !important;line-height:1.55}
+.intel-panel{width:min(1640px,calc(100% - 32px)) !important;max-width:none !important;margin:14px auto !important;padding:20px 22px !important}
+.intel-card{background:rgba(8,13,21,.72) !important;border:1px solid rgba(148,163,184,.12) !important;border-radius:14px !important;padding:14px !important}
+.intel-card:hover{border-color:rgba(34,211,238,.22) !important}
+.intel-title{font-size:23px !important;letter-spacing:-.02em}
+.intel-kicker{color:#22d3ee !important;font-weight:800 !important;letter-spacing:.14em !important}
+.footer{width:min(1640px,calc(100% - 32px)) !important;margin:18px auto 26px !important;padding:16px 18px !important;border:1px solid rgba(148,163,184,.1);border-radius:14px;background:rgba(8,12,19,.55);color:#7f92a8 !important}
+.account-panel,.agent-steps{min-width:0}
+.panel-title{letter-spacing:.015em}
+.panel-subtitle{color:#91a3b8 !important;line-height:1.55}
+@media (max-width:1400px){.cq-hero{grid-template-columns:repeat(3,minmax(0,1fr))}.layout{grid-template-columns:260px minmax(0,1fr) 310px !important}}
+@media (max-width:1100px){.cq-hero{grid-template-columns:repeat(3,minmax(0,1fr));width:calc(100% - 24px)}.top-panel-row,.setup-grid,.layout,.intel-panel,.state-strip,.footer{width:calc(100% - 24px) !important}.top-panel-row,.setup-grid,.layout{grid-template-columns:minmax(0,1fr) !important}.state-strip{top:6px !important}}
+@media (max-width:700px){.cq-hero{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.cq-hero-card{padding:12px}.cq-hero-value{font-size:18px}.state-strip{position:static !important}.controls .btn,.controls .override-toggle{min-height:40px}.brand-text h1{font-size:19px}}
 """
 
 
@@ -3273,6 +3386,25 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
   <button id="pwaUpdateBtn" class="btn btn-ghost btn-small" type="button">Reload to update</button>
   <span class="conn-meta">The update is applied only when you choose it.</span>
 </div>
+<aside class="cq-sidebar" aria-label="Primary navigation">
+  <a class="cq-side-brand" href="#overview" aria-label="Quantment Gold Bot home">
+    <span class="cq-side-mark" aria-hidden="true"></span>
+    <span class="cq-side-brand-text"><strong>Quantment</strong><small>Gold Bot · XAUUSD</small></span>
+  </a>
+  <nav class="cq-side-nav" aria-label="Desk sections">
+    <a href="#overview">Overview</a>
+    <a href="#chartCard">Live market</a>
+    <a href="#intelSection">Intelligence</a>
+    <a href="#liveTradesCard">Positions</a>
+    <a href="/operations">Operations</a>
+    <a href="/settings">Settings</a>
+    <a href="/feedback">Feedback</a>
+  </nav>
+  <div class="cq-side-foot">
+    <div><span class="intel-chip tone-gold">DEMO ONLY</span> <span class="intel-chip tone-red">AI ADVISORY</span></div>
+    <p>Local loopback · risk exits veto-immune · AI cannot execute.</p>
+  </div>
+</aside>
 <header class="state-strip" role="banner" id="overview">
   <div class="brand">
     <span class="logo"></span>
@@ -3319,6 +3451,39 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
   <div class="halt-banner-text"><strong>Halt armed</strong> The emergency kill-switch flag is set. The agent refuses to run; no orders can be sent, even with <code>--auto-execute</code>. Only clear it when you are intentionally resuming demo trading.</div>
   <button id="resumeTradingBtn" class="halt-banner-btn" type="button">RESUME TRADING</button>
 </div>
+
+<section class="cq-hero" id="deskPulse" aria-label="Desk overview">
+  <article class="cq-hero-card" id="heroDecisionCard" data-tone="neutral">
+    <div class="cq-hero-label">Manager decision</div>
+    <div class="cq-hero-value" id="heroDecision">WAITING</div>
+    <div class="cq-hero-sub" id="heroDecisionSub">No decision loaded yet.</div>
+  </article>
+  <article class="cq-hero-card" data-tone="cyan">
+    <div class="cq-hero-label">Equity</div>
+    <div class="cq-hero-value" id="heroEquity">—</div>
+    <div class="cq-hero-sub" id="heroEquitySub">DEMO account · read-only ledger</div>
+  </article>
+  <article class="cq-hero-card" id="heroPnlCard" data-tone="neutral">
+    <div class="cq-hero-label">Daily P&amp;L</div>
+    <div class="cq-hero-value" id="heroPnl">—</div>
+    <div class="cq-hero-sub" id="heroPnlSub">Daily halt &amp; drawdown state</div>
+  </article>
+  <article class="cq-hero-card" data-tone="purple">
+    <div class="cq-hero-label">Open positions</div>
+    <div class="cq-hero-value" id="heroPositions">0</div>
+    <div class="cq-hero-sub" id="heroPositionsSub">No open positions</div>
+  </article>
+  <article class="cq-hero-card" id="heroAICard" data-tone="neutral">
+    <div class="cq-hero-label">AI intelligence</div>
+    <div class="cq-hero-value" id="heroAI">PENDING</div>
+    <div class="cq-hero-sub" id="heroAIMeta">Advisory only · cannot execute</div>
+  </article>
+  <article class="cq-hero-card" id="heroSessionCard" data-tone="cyan">
+    <div class="cq-hero-label">Desk session</div>
+    <div class="cq-hero-value" id="heroSession">—</div>
+    <div class="cq-hero-sub" id="heroSessionSub">Loopback · DEMO ONLY</div>
+  </article>
+</section>
 
 
 
@@ -3378,6 +3543,7 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
 
 </div>
 
+<div class="setup-grid">
 <section class="panel account-panel" id="accountPanel">
   <div class="account-header">
     <div>
@@ -3413,6 +3579,7 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
   </ol>
   <p class="agent-steps-note" id="agentStepsNote">Click Start Agent to run the evaluation loop; watch the steps clear or see where it blocks.</p>
 </section>
+</div>
 
 <main class="layout">
   <aside class="panel node-panel">

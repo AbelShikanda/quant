@@ -16,6 +16,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  # Note: build runs with no secrets; only the official deploy step receives Pages/id-token permissions.
 
 concurrency:
   group: pages
