@@ -33,6 +33,7 @@ from urllib.parse import parse_qs, quote, urlparse
 
 from goldbot import account_settings as _account_settings
 from goldbot import ai_health as _ai_health
+from goldbot import ai_pipeline as _ai_pipeline
 from goldbot import ai_settings as _ai_settings
 from goldbot import api_v1 as _api_v1
 from goldbot import feedback as _feedback
@@ -3188,6 +3189,29 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
                 return
             _append_log("INFO", "AI integration settings updated from the local Settings page (secrets not logged)")
             _json_response(self, HTTPStatus.OK, _api_v1.envelope(_ai_health.settings_payload()))
+            return
+
+        if path == "/api/v1/ai/refresh":
+            try:
+                result = _ai_pipeline.refresh_optional_ai_pipeline(self.server.ledger_path)
+            except Exception as exc:  # noqa: BLE001 - report honestly, never crash
+                LOGGER.exception("ai pipeline refresh failed internally")
+                _json_response(
+                    self,
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="ai_refresh_failed"),
+                )
+                return
+            _append_log(
+                "INFO",
+                "Optional AI pipeline refresh requested: snapshot="
+                + str((result.get("steps") or {}).get("snapshot", {}).get("freshness"))
+                + " predictions="
+                + str((result.get("steps") or {}).get("predictions", {}).get("status"))
+                + " intelligence="
+                + str((result.get("steps") or {}).get("intelligence", {}).get("status")),
+            )
+            _json_response(self, HTTPStatus.OK, _api_v1.envelope(result))
             return
 
         if path == "/api/v1/ai/test-connection":

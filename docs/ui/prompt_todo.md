@@ -47,6 +47,14 @@ items missing), **TODO** (not implemented), **UNVERIFIED** (needs live/browser/o
 - [x] Dedicated workspace pages added and wired to existing read-only APIs: `/intelligence`, `/predictions`, `/research`, `/policies`, `/performance`, `/ai`; shared sidebar and active state on all pages.
 - [x] Main header version/build chip fed by `/api/v1/system/versions` (shared workspace pages fetch the same).
 
+## Home / Overview redesign (completed in this pass)
+
+- [x] Full-width institutional flow replacing the old three-column Home layout; required section order: Profile → Mission → Account/Login → Agent Steps → Architecture → Execution Vitals → Manager/Decision Anatomy → Chart → Opportunity → Live Positions → Evidence → Agent Terminal → Quant Intelligence.
+- [x] Compact command header with brand/version, service status pills (Trading / Intelligence / Research), last update, and the preserved frozen control dock.
+- [x] Intelligent desktop sidebar hide-on-scroll / reveal-on-scroll (requestAnimationFrame + passive listeners + hysteresis + left-edge reveal + reduced-motion); content reclaims left padding; mobile bottom nav unchanged; collapse preference preserved.
+- [x] Manager/Decision Anatomy split (anatomy left, orb/upstream/cycle right), 9-stage architecture pipeline (Intelligence/Prediction advisory nodes + Execution deterministic), full-width vitals grid, 460px desktop chart read from CSS height, full-width terminal and structured intelligence hierarchy.
+- [x] Added POST /api/v1/ai/refresh and **Refresh AI Panels** buttons on /settings and /ai: captures snapshot, initializes policy registry, generates predictions and runs one bounded intelligence worker iteration only when the snapshot is fresh; otherwise reports SKIPPED_NOT_FRESH honestly. Research stays explicit.
+
 ## Prioritized next TODO (presentation-first order)
 
 1. **UI presentation pass 2** — dedicated routes/pages matching §6.3/§8–§12: `/intelligence`, `/predictions`, `/research`, `/policies`, `/ai`, `/performance`; shared app shell/sidebar with active state; header version/build/last-update/service pills.

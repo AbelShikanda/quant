@@ -153,22 +153,44 @@ def test_modern_shell_hero_and_sidebar_are_rendered() -> None:
         assert f'href="{href}"' in page
     assert 'id="headerVersionChip"' in page
     assert "/api/v1/system/versions" in page
-    assert 'class="cq-hero"' in page
-    for node_id in (
-        "heroDecision",
-        "heroEquity",
-        "heroPnl",
-        "heroPositions",
-        "heroAI",
-        "heroSession",
-    ):
+    assert 'class="header-center"' in page
+    for node_id in ("hdrTradingPill", "hdrIntelligencePill", "hdrResearchPill", "headerLastUpdate"):
         assert f'id="{node_id}"' in page
-    # Hero values are populated from real state only; default text is honest placeholder.
-    assert 'id="heroDecision">WAITING<' in page
-    assert 'id="heroAI">PENDING<' in page
-    assert "byId('heroDecision')" in page
-    assert "heroAIMeta" in page
+    assert 'class="home-flow"' in page
     assert "setup-grid" in page
+    # Required full-width Home order: profile → mission → login → steps → architecture →
+    # vitals → manager → chart → opportunity → positions → evidence → terminal → intelligence.
+    required_order = [
+        'id="profilePanel"',
+        'id="missionPanel"',
+        'id="accountPanel"',
+        'id="agentStepsPanel"',
+        'id="architectureSection"',
+        'id="vitalsSection"',
+        'id="managerCard"',
+        'id="chartCard"',
+        'id="opportunityCard"',
+        'id="liveTradesCard"',
+        'id="evidenceGrid"',
+        'id="terminalSection"',
+        'id="intelSection"',
+    ]
+    positions = [page.index(marker) for marker in required_order]
+    assert positions == sorted(positions)
+    # 9-stage pipeline with advisory AI/prediction stages plus deterministic execution.
+    for node_id in ("intelligence", "prediction", "execution"):
+        assert f'id="{node_id}"' in page
+    assert 'id="kvIntelligenceStatus"' in page
+    assert 'id="kvPredictionStatus"' in page
+    # Scroll-aware sidebar hide/reveal preserves collapse preference and mobile nav.
+    assert "cq-nav-hidden" in page
+    assert "cq.sidebar.collapsed" in page
+    assert "requestAnimationFrame" in page
+    assert "passive: true" in page
+    assert "prefers-reduced-motion" in page
+    assert "setHeaderPill" in page
+    assert "setNodeState('intelligence'" in page
+    assert "setNodeState('prediction'" in page
 
 
 def test_feedback_surface_keeps_its_contract_and_gains_identity() -> None:

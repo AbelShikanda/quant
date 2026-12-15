@@ -379,7 +379,7 @@ def _render_ai() -> str:
   <article class="ws-card"><h3>Configured Provider</h3><div id="wsAiProvider">PENDING</div></article>
   <article class="ws-card"><h3>Last Connection Test</h3><div id="wsAiLastTest">PENDING</div></article>
   <article class="ws-card"><h3>Sanitized Gateway State</h3><div id="wsGateway">PENDING</div></article>
-  <article class="ws-card"><h3>Actions</h3><div class="ws-actions"><button id="wsTestAiBtn" class="btn btn-primary" type="button">Test AI Connection</button><a class="btn btn-ghost" href="/settings">Open AI Settings</a></div><p class="ws-note">Harmless structured-output test request only. Never touches the execution pathway.</p><pre class="ws-pre" id="wsTestResult">No test run from this page yet.</pre></article>
+  <article class="ws-card"><h3>Actions</h3><div class="ws-actions"><button id="wsTestAiBtn" class="btn btn-primary" type="button">Test AI Connection</button><button id="wsRefreshAiBtn" class="btn btn-secondary" type="button">Refresh AI Panels</button><a class="btn btn-ghost" href="/settings">Open AI Settings</a></div><p class="ws-note">Harmless structured-output test request only. Refresh captures a snapshot and runs optional predictions/intelligence once when data is fresh; never touches the execution pathway.</p><pre class="ws-pre" id="wsTestResult">No test run from this page yet.</pre></article>
   <article class="ws-card"><h3>Model / Routing / Local Inference</h3><p>Task-to-model routing, multi-provider fallback, local model discovery and usage/cost controls are <span class="ws-pill">NOT YET EVALUATED</span> in this release. Current release supports one OpenAI-compatible provider profile configured in Settings.</p></article>
 </section>
 """
@@ -419,6 +419,23 @@ btn.addEventListener('click', function () {
     .catch(function (e) { wsText('wsTestResult', 'TEST FAILED — ' + String(e.message || e)); })
     .then(function () { btn.disabled = false; });
 });
+var refreshBtn = wsEl('wsRefreshAiBtn');
+if (refreshBtn) {
+  refreshBtn.addEventListener('click', function () {
+    refreshBtn.disabled = true; wsText('wsTestResult', 'Refreshing optional AI pipeline…');
+    wsFetch('/api/v1/ai/refresh', { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: '{}' })
+      .then(function (data) {
+        var s = data.steps || {};
+        wsText('wsTestResult', 'Snapshot: ' + String((s.snapshot || {}).freshness || (s.snapshot || {}).status || 'UNKNOWN') +
+          ' · Predictions: ' + String((s.predictions || {}).status || 'UNKNOWN') +
+          ' · Intelligence: ' + String((s.intelligence || {}).status || 'UNKNOWN') +
+          ' · Policy: ' + String((s.policy || {}).active_policy || (s.policy || {}).status || 'UNKNOWN'));
+        loadSettings();
+      })
+      .catch(function (e) { wsText('wsTestResult', 'REFRESH FAILED — ' + String(e.message || e)); })
+      .then(function () { refreshBtn.disabled = false; });
+  });
+}
 """
     return _shell(
         "ai",
