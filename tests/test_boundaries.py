@@ -103,7 +103,7 @@ def test_foundation_modules_do_not_import_execution_modules() -> None:
     ]
     candidates += sorted(
         str(path.relative_to(ROOT)).replace("\\", "/")
-        for package in ("intelligence", "prediction", "policies")
+        for package in ("intelligence", "prediction", "policies", "research")
         for path in (ROOT / "goldbot" / package).glob("*.py")
     )
     for rel in candidates:

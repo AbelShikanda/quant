@@ -39,6 +39,7 @@ from goldbot import version as _version
 from goldbot.intelligence import service as _intelligence_service
 from goldbot.policies import registry as _policy_registry
 from goldbot.prediction import service as _prediction_service
+from goldbot.research import store as _research_store
 
 DEFAULT_LEDGER = Path("reports/demo.execution.ledger.sqlite")
 DEFAULT_HOST = "127.0.0.1"
@@ -2522,6 +2523,44 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
                     self,
                     HTTPStatus.INTERNAL_SERVER_ERROR,
                     _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="policies_failed"),
+                )
+            return
+
+        if path == "/api/v1/research/runs":
+            try:
+                query = parse_qs(urlparse(self.path).query)
+                try:
+                    limit = int((query.get("limit") or ["20"])[0])
+                except ValueError:
+                    limit = 20
+                analysis_filter = (query.get("analysis") or [None])[0]
+                payload = _research_store.runs_api_payload(limit=limit, analysis=analysis_filter)
+                _json_response(self, HTTPStatus.OK, _api_v1.envelope(payload))
+            except Exception as exc:  # noqa: BLE001 - report, never crash the dashboard
+                LOGGER.exception("research runs read failed")
+                _json_response(
+                    self,
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="research_failed"),
+                )
+            return
+
+        if path.startswith("/api/v1/research/runs/"):
+            try:
+                run_id = path[len("/api/v1/research/runs/"):]
+                payload = _research_store.run_api_payload(run_id)
+                found = payload.get("status") != "not_found"
+                _json_response(
+                    self,
+                    HTTPStatus.OK if found else HTTPStatus.NOT_FOUND,
+                    _api_v1.envelope(payload, ok=found),
+                )
+            except Exception as exc:  # noqa: BLE001 - report, never crash the dashboard
+                LOGGER.exception("research run read failed")
+                _json_response(
+                    self,
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    _api_v1.error_envelope(f"{type(exc).__name__}: {exc}", code="research_failed"),
                 )
             return
 
