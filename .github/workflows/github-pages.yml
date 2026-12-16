@@ -8,6 +8,7 @@ on:
       - "tools/verify_public_site.py"
       - "goldbot/version.py"
       - "goldbot/web/**"
+      - "docs/pages-assets/**"
       - "config/version.yaml"
       - ".github/workflows/github-pages.yml"
   workflow_dispatch:

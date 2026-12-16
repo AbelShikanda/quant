@@ -23,7 +23,88 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WEB_DIR = REPO_ROOT / "goldbot" / "web"
+SCREENSHOT_DIR = REPO_ROOT / "docs" / "pages-assets" / "screenshots"
 TOOLS_DIR = REPO_ROOT / "tools"
+SCREENSHOTS = [
+    {
+        "file": "01-home-overview.jpg",
+        "group": "Home / Overview",
+        "title": "Command desk, profile, mission & readiness",
+        "caption": "Premium full-width command header with service pills, frozen execution control dock, account profile, demo-to-live mission gates, masked demo login fields, agent readiness steps and the 9-stage advisory-only architecture.",
+    },
+    {
+        "file": "02-home-architecture-vitals.jpg",
+        "group": "Home / Overview",
+        "title": "Agent Architecture & Execution Vitals",
+        "caption": "Nine pipeline stages clearly separate deterministic stages from advisory Intelligence/Prediction and deterministic Execution. Execution vitals use a full-width responsive metric grid.",
+    },
+    {
+        "file": "03-home-decision-chart.jpg",
+        "group": "Home / Overview",
+        "title": "Manager, Decision Anatomy & market chart",
+        "caption": "Decision Anatomy (fundamentals, technicals, fusion, overseer, blocker) is separated from AI advisory and Prediction context; the animated orb and cycle line sit beside it above a large XAUUSD candle chart using synthetic demo bars.",
+    },
+    {
+        "file": "04-home-intelligence.jpg",
+        "group": "Home / Overview",
+        "title": "Quant Intelligence overview",
+        "caption": "A structured intelligence summary: primary AI assessment card, predictions/calibration, policy registry, data coverage, research and services/governance, with links to dedicated workspaces.",
+    },
+    {
+        "file": "05-intelligence.jpg",
+        "group": "Dedicated workspaces",
+        "title": "Market Intelligence",
+        "caption": "Observed snapshot data separated from deterministic context and AI commentary. Unsupported feeds (H1/D1, yields, ETF flows, COT, news) are explicitly listed as unavailable rather than fabricated.",
+    },
+    {
+        "file": "06-predictions.jpg",
+        "group": "Dedicated workspaces",
+        "title": "Predictions & calibration",
+        "caption": "Multi-horizon baseline probabilities, separate calibration state, immutable history and honest INSUFFICIENT_DATA labels below the sample threshold.",
+    },
+    {
+        "file": "07-research.jpg",
+        "group": "Dedicated workspaces",
+        "title": "Research Laboratory",
+        "caption": "Reproducible immutable research runs with explicit gaps for autonomous scheduling and agents that are not yet implemented.",
+    },
+    {
+        "file": "08-policies.jpg",
+        "group": "Dedicated workspaces",
+        "title": "Adaptive Policies",
+        "caption": "Active baseline policy, shadow registry, audit events and immutable protected risk/execution parameters. Promotion remains human-gated.",
+    },
+    {
+        "file": "09-performance.jpg",
+        "group": "Dedicated workspaces",
+        "title": "Performance & Analytics",
+        "caption": "Ledger-backed performance snapshot with unavailable closed-trade analytics clearly labelled instead of estimated.",
+    },
+    {
+        "file": "10-ai-models.jpg",
+        "group": "AI configuration & operations",
+        "title": "AI & Models",
+        "caption": "AI availability, configured provider, last connection test, sanitized gateway state, Test AI Connection and Refresh AI Panels actions. Advisory-only boundary is shown prominently.",
+    },
+    {
+        "file": "11-settings-ai.jpg",
+        "group": "AI configuration & operations",
+        "title": "Settings — AI integration",
+        "caption": "OpenCode Go compatible configuration with write-only API key field, timeout/retry/budget controls, Test AI Connection and Refresh AI Panels. Keys are never returned to the browser.",
+    },
+    {
+        "file": "12-operations.jpg",
+        "group": "AI configuration & operations",
+        "title": "System Operations",
+        "caption": "Read-only deployment status, execution authority, sanitized model gateway, active policy and service health.",
+    },
+    {
+        "file": "13-mobile-overview.jpg",
+        "group": "Mobile experience",
+        "title": "Mobile overview & bottom navigation",
+        "caption": "Responsive full-width mobile layout with touch-friendly command controls, collapsible navigation behaviour and persistent bottom navigation (Overview, Live, Intelligence, Positions, More).",
+    },
+]
 for _path in (str(REPO_ROOT), str(TOOLS_DIR)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
@@ -226,7 +307,10 @@ def _landing(meta: dict[str, object], build_id: str) -> str:
 </section>
 
 <section>
-  <h2>Explore the design preview</h2>
+  <h2>Explore the application walkthrough</h2>
+  <p><a href="./walkthrough/"><strong>Open the client walkthrough with screenshots →</strong></a> — a guided tour of the Home overview, Architecture & Vitals, Decision Centre, Chart, Quant Intelligence, Predictions, Research, Policies, Performance, AI Settings, Operations and mobile experience.</p>
+  <p style="margin-top:14px"><a href="./walkthrough/"><img src="./assets/screenshots/01-home-overview.jpg" alt="Quantment Home overview screenshot — sanitized synthetic demo data" loading="lazy" style="display:block;width:100%;height:auto;border:1px solid var(--border);border-radius:14px;box-shadow:0 18px 40px rgba(0,0,0,.3)"></a></p>
+  <p class="muted">All screenshots use a sanitized synthetic demo fixture and masked account fields. No live account, ledger, prediction or AI data is shown.</p>
   <p><a href="./preview/">Open the static UI preview</a> — a no-JavaScript illustration of the identity, information architecture and honest state labels. It is explicitly labelled illustrative and contains no live values.</p>
   <p class="muted">Version {application} · API {api} · build {html.escape(build_id)} · {pages_line}</p>
 </section>
@@ -313,6 +397,85 @@ def _preview(build_id: str) -> str:
 """
 
 
+def _walkthrough(build_id: str) -> str:
+    gallery_css = """
+.wt-wrap{width:min(1180px,100%);margin:0 auto;padding:28px 20px 60px}
+.wt-top{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+.wt-top a{color:#a5f3fc;font-weight:700;text-decoration:none}
+.wt-hero{background:linear-gradient(160deg,rgba(15,22,33,.94),rgba(8,12,19,.96));border:1px solid var(--border);border-radius:18px;padding:24px}
+.wt-hero h1{margin:0 0 8px;font-size:clamp(24px,4vw,36px);letter-spacing:-.03em}
+.wt-hero p{margin:8px 0;color:#cbd5e1;max-width:860px;line-height:1.65}
+.wt-badges{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+.wt-group{margin-top:34px}
+.wt-group h2{font-size:20px;margin:0 0 4px;letter-spacing:-.01em}
+.wt-group>.muted{margin:0 0 14px}
+.wt-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.wt-card{margin:0;background:linear-gradient(160deg,rgba(15,22,33,.92),rgba(8,12,19,.95));border:1px solid var(--border);border-radius:16px;overflow:hidden;box-shadow:0 16px 36px rgba(0,0,0,.22)}
+.wt-card.wide{grid-column:1/-1}
+.wt-card img{display:block;width:100%;height:auto;border-bottom:1px solid rgba(148,163,184,.14);background:#05070c}
+.wt-card figcaption{padding:14px 16px 16px}
+.wt-card strong{display:block;font-size:14px;color:#f1f5f9;margin-bottom:5px}
+.wt-card span{display:block;color:#9fb0c5;font-size:12px;line-height:1.6}
+.wt-mobile{max-width:360px;margin:0 auto}
+.wt-mobile img{border:1px solid var(--border);border-bottom:0;border-radius:16px 16px 0 0}
+.wt-note{margin-top:26px;border:1px solid rgba(167,139,250,.28);background:rgba(167,139,250,.06);border-radius:14px;padding:14px 16px;color:#d8ccff;font-size:12.5px;line-height:1.6}
+@media (max-width:760px){.wt-grid{grid-template-columns:1fr}.wt-wrap{padding:16px 12px 40px}.wt-hero{padding:18px}}
+"""
+    groups: list[str] = []
+    seen: list[str] = []
+    for item in SCREENSHOTS:
+        if item["group"] not in seen:
+            seen.append(item["group"])
+    for group in seen:
+        cards = []
+        for item in SCREENSHOTS:
+            if item["group"] != group:
+                continue
+            src = f"../assets/screenshots/{item['file']}"
+            classes = "wt-card wide" if group == "Home / Overview" else "wt-card"
+            if group == "Mobile experience":
+                classes += " wt-mobile"
+            cards.append(
+                f'<figure class="{classes}"><img src="{src}" alt="{html.escape(item["title"])} — sanitized synthetic demo screenshot" loading="lazy">'
+                f'<figcaption><strong>{html.escape(item["title"])}</strong><span>{html.escape(item["caption"])}</span></figcaption></figure>'
+            )
+        groups.append(
+            f'<section class="wt-group"><h2>{html.escape(group)}</h2>'
+            f'<p class="muted">Screenshots captured from a loopback dashboard using a sanitized synthetic demo fixture; account login fields are masked and no live data or secrets are present.</p>'
+            f'<div class="wt-grid">{"".join(cards)}</div></section>'
+        )
+    body = "".join(groups)
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#05070c">
+<meta name="description" content="Quantment Gold Bot client walkthrough — screenshots of the premium dark trading intelligence dashboard, architecture, AI settings and mobile experience. Sanitized static preview, no live data.">
+<title>Quantment Gold Bot — client walkthrough</title>
+<style>{BASE_CSS}{gallery_css}</style>
+</head>
+<body>
+<div class="wt-wrap">
+  <div class="wt-top">
+    <div class="brand"><div class="mark" aria-hidden="true"><span></span></div><div><strong>QUANTMENT · GOLD BOT</strong><div class="muted" style="font-size:11px">Client application walkthrough</div></div></div>
+    <div><a href="../">← Project overview</a></div>
+  </div>
+  <div class="wt-hero">
+    <div class="wt-badges">{_badge('PUBLIC PREVIEW', 'gold')}{_badge('STATIC PREVIEW', 'cyan')}{_badge('DEMO ONLY', 'green')}{_badge('AI ADVISORY ONLY', 'purple')}</div>
+    <h1>Quantment — institutional XAUUSD trading intelligence desk</h1>
+    <p><strong>PUBLIC PREVIEW — LIVE DATA REQUIRES THE LOCAL QUANTMENT APPLICATION.</strong> This walkthrough presents a sanitized static view of the premium dark dashboard: the deterministic trading engine, advisory AI intelligence, predictions and calibration, reproducible research, adaptive policy registry, AI configuration, operations and mobile PWA experience.</p>
+    <p>The existing deterministic execution path is unchanged and hash-pinned. AI can never place, block, size or exit trades. Every screenshot below was captured with synthetic demo data and masked login fields.</p>
+    <p class="muted">Build {html.escape(build_id)} · no JavaScript · no forms · no live account, ledger, prediction or AI data.</p>
+  </div>
+  {body}
+  <div class="wt-note"><strong>Authority boundary:</strong> deterministic engine owns entries, exits, sizing, SL/TP, risk limits and kill switches. AI intelligence is advisory-only and isolated from execution. This public site contains no credentials, SQLite databases, ledger rows, account identifiers or model keys.</div>
+  <footer><p>Static, sanitized build · <a href="../">Quantment overview</a> · <a href="../preview/">Static UI preview</a></p></footer>
+</div>
+</body>
+</html>"""
+
+
 def _not_found() -> str:
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Not found — Quantment static preview</title><style>{BASE_CSS}</style></head>
@@ -338,6 +501,7 @@ def build(out_dir: Path) -> dict[str, object]:
     out_dir.mkdir(parents=True, exist_ok=True)
     _write(out_dir / "index.html", _landing(meta, build_id))
     _write(out_dir / "preview" / "index.html", _preview(build_id))
+    _write(out_dir / "walkthrough" / "index.html", _walkthrough(build_id))
     _write(out_dir / "404.html", _not_found())
     _write(out_dir / ".nojekyll", "")
     assets = out_dir / "assets"
@@ -347,6 +511,13 @@ def build(out_dir: Path) -> dict[str, object]:
         if not source.exists():
             raise BuildError(f"missing PWA icon: {source}")
         shutil.copyfile(source, assets / name)
+    shots_dir = assets / "screenshots"
+    shots_dir.mkdir(parents=True, exist_ok=True)
+    for item in SCREENSHOTS:
+        source = SCREENSHOT_DIR / item["file"]
+        if not source.exists():
+            raise BuildError(f"missing walkthrough screenshot: {source}")
+        shutil.copyfile(source, shots_dir / item["file"])
     timestamp = datetime.now(timezone.utc)
     source_date_epoch = os.environ.get("SOURCE_DATE_EPOCH")
     if source_date_epoch:
@@ -371,6 +542,7 @@ def build(out_dir: Path) -> dict[str, object]:
     text_files = [
         out_dir / "index.html",
         out_dir / "preview" / "index.html",
+        out_dir / "walkthrough" / "index.html",
         out_dir / "404.html",
     ]
     digest = hashlib.sha256()

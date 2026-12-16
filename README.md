@@ -1,6 +1,17 @@
 # Gold Quantamental Bot
 
-## v0.3.x — Quantment intelligence platform (additive, advisory-only)
+## Live public preview
+
+**Open the GitHub Pages walkthrough:** [https://abelshikanda.github.io/quant/walkthrough/](https://abelshikanda.github.io/quant/walkthrough/)  
+GitHub Pages home: [https://abelshikanda.github.io/quant/](https://abelshikanda.github.io/quant/)
+
+[![Quantment Home overview — sanitized synthetic demo](docs/pages-assets/screenshots/01-home-overview.jpg)](https://abelshikanda.github.io/quant/walkthrough/)
+
+*Static sanitized client walkthrough with screenshots of the Home overview, architecture, decision centre, chart,
+intelligence, predictions, research, policies, performance, AI settings, operations and mobile experience.
+Screenshots use a synthetic demo fixture with masked login fields; no live account, ledger or AI data is shown.*
+
+## v0.7.x — Quantment intelligence platform (additive, advisory-only)
 
 The deterministic strategy, risk and execution layers are unchanged and hash-pinned by
 `tests/test_boundaries.py`. The new layer is explicitly advisory and out-of-process:

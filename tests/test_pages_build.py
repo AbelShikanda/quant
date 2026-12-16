@@ -35,6 +35,7 @@ def test_build_outputs_sanitized_static_preview_without_live_data(tmp_path: Path
     result = builder.build(out)
     assert (out / "index.html").exists()
     assert (out / "preview" / "index.html").exists()
+    assert (out / "walkthrough" / "index.html").exists()
     assert (out / "404.html").exists()
     assert (out / ".nojekyll").exists()
     assert (out / "build.json").exists()
@@ -51,7 +52,17 @@ def test_build_outputs_sanitized_static_preview_without_live_data(tmp_path: Path
     assert metadata["application"]
     index = (out / "index.html").read_text(encoding="utf-8")
     preview = (out / "preview" / "index.html").read_text(encoding="utf-8")
-    for page in (index, preview):
+    walkthrough = (out / "walkthrough" / "index.html").read_text(encoding="utf-8")
+    shots = sorted((out / "assets" / "screenshots").glob("*.jpg"))
+    assert len(shots) == 13
+    assert "Open the client walkthrough with screenshots" in index
+    assert "PUBLIC PREVIEW" in walkthrough
+    assert "STATIC PREVIEW" in walkthrough.upper()
+    assert "Home / Overview" in walkthrough
+    assert "AI configuration &amp; operations" in walkthrough
+    assert "../assets/screenshots/01-home-overview.jpg" in walkthrough
+    assert "sanitized synthetic demo fixture" in walkthrough.lower()
+    for page in (index, preview, walkthrough):
         assert "<script" not in page.lower()
         assert "no live data" in page.lower() or "no live account data" in page.lower()
         assert "DEMO ONLY" in page
@@ -69,6 +80,7 @@ def test_build_outputs_sanitized_static_preview_without_live_data(tmp_path: Path
     for token in ("/api/", "EventSource", "fetch(", "startAgentBtn", "acceptBtn", "Send Order"):
         assert token not in index
         assert token not in preview
+        assert token not in walkthrough
 
 
 def test_repeated_builds_are_byte_identical_with_fixed_source_date_epoch(
