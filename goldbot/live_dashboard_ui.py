@@ -3516,11 +3516,11 @@ td,th,.eq-value,.signal-score,.manager-decision,.ws-value,.intel-val{font-varian
 
 /* 03 Agent Architecture: full-width 9-stage pipeline. */
 #architectureSection{padding:18px 22px!important;overflow:hidden}
-#architectureSection .node-grid{display:grid;grid-template-columns:repeat(9,minmax(145px,1fr));gap:12px;overflow-x:auto;padding:6px 2px 8px;position:relative;scrollbar-width:thin}
+#architectureSection .node-grid{display:grid;grid-template-columns:repeat(9,minmax(116px,1fr));gap:10px;overflow-x:auto;padding:6px 2px 8px;position:relative;scrollbar-width:thin}
 #architectureSection .pipeline-svg{display:none}
-#architectureSection .node{position:relative;min-width:145px;border-radius:14px;padding:11px 12px;background:linear-gradient(160deg,rgba(16,24,36,.92),rgba(8,12,19,.94));border:1px solid var(--home-border);box-shadow:0 10px 22px rgba(0,0,0,.16)}
-#architectureSection .node:not(:last-child)::after{content:"→";position:absolute;right:-12px;top:50%;transform:translateY(-50%);color:#5f7288;font-size:12px;z-index:2}
-#architectureSection .node-title{font-size:11.5px;font-weight:800;letter-spacing:.03em;color:#e2ecf7}
+#architectureSection .node{position:relative;min-width:116px;border-radius:13px;padding:9px 9px;background:linear-gradient(160deg,rgba(16,24,36,.92),rgba(8,12,19,.94));border:1px solid var(--home-border);box-shadow:0 10px 22px rgba(0,0,0,.16)}
+#architectureSection .node:not(:last-child)::after{content:"→";position:absolute;right:-10px;top:50%;transform:translateY(-50%);color:#5f7288;font-size:11px;z-index:2}
+#architectureSection .node-title{font-size:10.5px;font-weight:800;letter-spacing:.02em;color:#e2ecf7;line-height:1.25}
 #architectureSection .node-subtitle{font-size:9.5px;color:#7f92a8;margin-top:3px;line-height:1.35}
 #architectureSection .node-body{margin-top:8px}
 #architectureSection .node-purple{border-color:rgba(167,139,250,.32);background:linear-gradient(160deg,rgba(30,22,48,.72),rgba(8,12,19,.94))}
@@ -3617,6 +3617,11 @@ td,th,.eq-value,.signal-score,.manager-decision,.ws-value,.intel-val{font-varian
 @media (max-width:700px){
   .home-flow{gap:14px}
   .home-flow>.home-section{padding:14px!important}
+  .profile-toggle,.mission-toggle{flex-direction:column!important;align-items:stretch!important;gap:8px!important;padding:6px 2px!important}
+  .profile-toggle-left,.mission-toggle-left,.profile-toggle-right,.mission-toggle-right{width:100%!important;min-width:0!important;max-width:100%!important}
+  .profile-toggle-right,.mission-toggle-right{justify-content:space-between!important;flex-wrap:wrap!important;gap:6px!important}
+  .profile-toggle-title,.mission-toggle-title{display:block;width:100%;white-space:normal!important;overflow-wrap:anywhere;line-height:1.3}
+  .mission-stage-badge,.profile-stage-badge{max-width:100%;white-space:normal!important;line-height:1.3}
   .home-flow .panel-title,.home-flow .anatomy-title,.home-flow .vitals-title{font-size:13.5px}
   .state-strip{width:calc(100% - 16px)!important;margin-top:6px!important}
   .controls{flex-wrap:wrap;gap:6px!important}
@@ -3813,6 +3818,7 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
         "cli": "Set by launcher flags",
         "default": "Using defaults",
     }.get(account_source, "Using defaults")
+    state_json = json.dumps(state, default=str, ensure_ascii=False)
 
     body = f"""
 <a class="skip-link" href="#intelSection">Skip to Quant Intelligence</a>
@@ -4366,13 +4372,13 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
   <a href="/settings"><span aria-hidden="true">⋯</span><span>More</span></a>
 </nav>
 
+<div id="appState" data-state="{_e(state_json)}" hidden></div>
 <script>
 {_APP_JS}
 {_SIDEBAR_JS}
 </script>
 """
 
-    state_json = json.dumps(state, default=str, ensure_ascii=False)
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -4392,7 +4398,6 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
 </head>
 <body>
 {body}
-<div id="appState" data-state="{_e(state_json)}" hidden></div>
 </body>
 </html>"""
 
