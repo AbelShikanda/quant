@@ -52,7 +52,18 @@ FORBIDDEN_TEXT = (
     "token=",
     "/api/",
 )
-REQUIRED_FILES = ("index.html", "preview/index.html", "walkthrough/index.html", "404.html", ".nojekyll")
+REQUIRED_FILES = (
+    "index.html",
+    "preview/index.html",
+    "walkthrough/index.html",
+    "themes/midnight/index.html",
+    "themes/obsidian/index.html",
+    "themes/aurora/index.html",
+    "themes/ember/index.html",
+    "themes/daylight/index.html",
+    "404.html",
+    ".nojekyll",
+)
 
 
 class VerifyError(RuntimeError):

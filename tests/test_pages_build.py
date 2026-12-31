@@ -58,6 +58,11 @@ def test_build_outputs_sanitized_static_preview_without_live_data(tmp_path: Path
     assert "Open the client walkthrough with screenshots" in index
     assert "PUBLIC PREVIEW" in walkthrough
     assert "STATIC PREVIEW" in walkthrough.upper()
+    for theme in builder.THEMES:
+        theme_page = (out / "themes" / theme["id"] / "index.html").read_text(encoding="utf-8")
+        assert f'data-theme="{theme["id"]}"' in theme_page
+        assert "STATIC PREVIEW" in theme_page.upper()
+        assert "<script" not in theme_page.lower()
     assert "Home / Overview" in walkthrough
     assert "AI configuration &amp; operations" in walkthrough
     assert "../assets/screenshots/01-home-overview.jpg" in walkthrough
