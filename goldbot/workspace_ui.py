@@ -96,6 +96,13 @@ function wsHuman(key) {
     return w;
   }).join(' ');
 }
+function wsHorizon(bars) {
+  if (bars == null) { return 'UNAVAILABLE'; }
+  if (Number(bars) === 1) { return '15m'; }
+  if (Number(bars) === 4) { return '1h'; }
+  if (Number(bars) === 16) { return '4h'; }
+  return 'h' + String(bars);
+}
 function wsTime(value) {
   if (value == null || value === '') { return 'UNAVAILABLE'; }
   var d = new Date(value);
@@ -741,7 +748,7 @@ wsFetch('/api/v1/predictions/latest').then(function (data) {
   var rows = preds.map(function (p) {
     var state = p.is_current === false ? 'EXPIRED' : String(p.status || 'OK');
     return '<tr>'
-      + '<td>h' + esc(p.horizon_bars == null ? '?' : p.horizon_bars) + '</td>'
+      + '<td>' + esc(wsHorizon(p.horizon_bars)) + '</td>'
       + '<td>' + esc(state) + '</td>'
       + '<td>' + probCell(p.p_up, 'up') + '</td>'
       + '<td>' + probCell(p.p_flat, 'flat') + '</td>'
@@ -766,7 +773,7 @@ wsFetch('/api/v1/predictions/calibration').then(function (data) {
 }).catch(function (e) { wsText('wsCalibrationDetail', 'UNAVAILABLE — ' + String(e.message || e)); });
 wsFetch('/api/v1/predictions/history?limit=20').then(function (data) {
   var rows = (data.predictions || data.history || []).map(function (p) {
-    return '<tr><td>' + esc(p.created_at_utc || '—') + '</td><td>h' + esc(p.horizon_bars == null ? '?' : p.horizon_bars) + '</td><td>' + esc(p.planned_direction || '—') + '</td><td>' + esc(p.outcome || p.status || 'PENDING') + '</td><td>' + esc(p.model_id || '—') + '</td></tr>';
+    return '<tr><td>' + esc(wsTime(p.created_at_utc)) + '</td><td>' + esc(wsHorizon(p.horizon_bars)) + '</td><td>' + esc(p.planned_direction || '—') + '</td><td>' + esc(p.outcome || p.status || 'PENDING') + '</td><td>' + esc(p.model_id || '—') + '</td></tr>';
   }).join('');
   setBody('wsPredHistory', rows || '<tr><td colspan="5">No prediction history recorded yet.</td></tr>');
 }).catch(function (e) { setBody('wsPredHistory', '<tr><td colspan="5">UNAVAILABLE — ' + esc(String(e.message || e)) + '</td></tr>'); });
@@ -1018,7 +1025,7 @@ wsFetch('/api/v1/policies').then(function (data) {
     Object.keys(params).forEach(function (key) {
       var value = params[key];
       if (key === 'prediction_horizons' && Array.isArray(value)) {
-        paramRows.push(['Prediction horizons', value.map(function (h) { return 'h' + h; })]);
+        paramRows.push(['Prediction horizons', value.map(function (h) { return wsHorizon(h); })]);
       } else if ((key === 'min_directional_confidence' || key === 'intelligence_weight') && value != null && !isNaN(Number(value))) {
         paramRows.push([wsHuman(key), Number(value).toFixed(2)]);
       } else {

@@ -88,6 +88,14 @@ def test_quant_intelligence_is_not_embedded_on_overview() -> None:
     assert 'id="coverageRows"' in operations
 
 
+def test_workspace_prediction_horizons_use_clear_15m_1h_4h_labels() -> None:
+    predictions = render_workspace_page("predictions")
+    assert "function wsHorizon" in predictions
+    assert "return '15m'" in predictions
+    assert "return '1h'" in predictions
+    assert "return '4h'" in predictions
+
+
 def test_honest_state_rendering_never_fabricates_confidence_or_calibration() -> None:
     page = render_page({}, refresh_seconds=0)
     assert "INSUFFICIENT_DATA" in page

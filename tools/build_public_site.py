@@ -34,21 +34,21 @@ SCREENSHOTS = [
     },
     {
         "file": "02-home-architecture-vitals.jpg",
-        "group": "Home / Overview",
+        "group": "Operations & architecture",
         "title": "Agent Architecture & Execution Vitals",
         "caption": "Nine pipeline stages separate deterministic stages from advisory Intelligence/Prediction and deterministic Execution. Execution vitals use a responsive metric grid.",
     },
     {
         "file": "03-home-decision-chart.jpg",
-        "group": "Home / Overview",
-        "title": "Manager, Decision Anatomy & market chart",
-        "caption": "Decision Anatomy separates fundamentals, technicals, fusion, overseer and blocker evidence from advisory AI and prediction context, above a large XAUUSD candle chart using synthetic demo bars.",
+        "group": "Live Trading / Decision desk",
+        "title": "AI Decision Manager, Decision anatomy & market chart",
+        "caption": "The centred manager orb sits below its readout, Decision Anatomy shows scores and weighted contributions separately, and the live chart shows the M15 execution series with H4 context.",
     },
     {
         "file": "04-home-intelligence.jpg",
-        "group": "Home / Overview",
-        "title": "Quant Intelligence overview",
-        "caption": "Structured intelligence summary: primary AI assessment, predictions and calibration, policy registry, data coverage, research and services/governance, with links to dedicated workspaces.",
+        "group": "Live Trading / Decision desk",
+        "title": "Prediction Recommendation evidence gate",
+        "caption": "A collapsible recommendation section shows the primary horizon, the reason a recommendation is not yet available, independent-sample evidence and every mandatory requirement with PASS / FAIL / BLOCKED status.",
     },
     {
         "file": "05-intelligence.jpg",
