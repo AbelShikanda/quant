@@ -18,6 +18,7 @@ from __future__ import annotations
 import html
 import json
 import logging
+import os
 import sqlite3
 import subprocess
 import sys
@@ -36,6 +37,8 @@ from goldbot import ai_health as _ai_health
 from goldbot import ai_pipeline as _ai_pipeline
 from goldbot import ai_settings as _ai_settings
 from goldbot import api_v1 as _api_v1
+from goldbot import blockers as _blockers
+from goldbot import recommendation as _recommendation
 from goldbot import feedback as _feedback
 from goldbot import snapshot as _snapshot
 from goldbot import version as _version
@@ -503,6 +506,7 @@ def load_state(
     stale_after_seconds: float = DEFAULT_STALE_AFTER_SECONDS,
     agent_status: dict[str, Any] | None = None,
     log_lines: list[str] | None = None,
+    manifest_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Read the ledger read-only and build a JSON-safe UI state."""
     path = Path(ledger_path)
@@ -599,6 +603,12 @@ def load_state(
         latest_snapshot, error = _one(
             connection,
             "SELECT * FROM snapshots ORDER BY captured_at_utc DESC LIMIT 1",
+        )
+        _add_error(errors, error)
+        blocker_rows, error = _rows(
+            connection,
+            "SELECT fundamentals_json, technicals_json, fusion_json "
+            "FROM snapshots ORDER BY captured_at_utc DESC, rowid DESC",
         )
         _add_error(errors, error)
         latest_decision_row, error = _one(
@@ -739,6 +749,10 @@ def load_state(
     tradeapi_disabled = run_summary.get("tradeapi_disabled")
     snapshot_market = _json_dict(latest_snapshot.get("market_json")) if latest_snapshot else {}
     risk_state = _json_dict(snapshot_market.get("risk_state"))
+    account_state = _json_dict(snapshot_market.get("account"))
+    account_balance = _as_float(account_state.get("balance"))
+    account_equity = _as_float(account_state.get("equity"))
+    account_profit = _as_float(account_state.get("profit"))
     data_quality = (
         _json_dict(latest_snapshot.get("data_quality_json")) if latest_snapshot else {}
     )
@@ -749,6 +763,52 @@ def load_state(
     latest_decision_payload = (
         _json_dict(latest_decision_row.get("payload_json")) if latest_decision_row else {}
     )
+
+    manifest: dict[str, Any] = {}
+    try:
+        from .manifest import load_manifest
+
+        manifest_file = (
+            Path(manifest_path)
+            if manifest_path is not None
+            else ROOT / "config" / "scope.gold.v1.yaml"
+        )
+        manifest = load_manifest(manifest_file)
+    except Exception:  # noqa: BLE001 - diagnostics fall back to manifest defaults
+        manifest = {}
+    blocker_categories = _blockers.blocker_summary(
+        [
+            {
+                "fundamentals": _json_dict(row.get("fundamentals_json")),
+                "technicals": _json_dict(row.get("technicals_json")),
+                "fusion": _json_dict(row.get("fusion_json")),
+            }
+            for row in blocker_rows
+        ],
+        manifest,
+    )
+    try:
+        recommendation = _recommendation.build_recommendation(now=generated_at)
+    except Exception as exc:  # noqa: BLE001 - advisory diagnostics must not break state
+        recommendation = {
+            "status": "UNAVAILABLE",
+            "recommendation": "NOT_READY",
+            "strength": "NONE",
+            "advisory_only": True,
+            "ai_can_execute": False,
+            "reasons": [f"recommendation evaluation failed: {type(exc).__name__}: {exc}"],
+            "requirements": [],
+            "horizons": [],
+            "forecasts": [],
+        }
+    fusion_config = _json_dict(manifest.get("fusion"))
+    strategy_fusion = _json_dict(_json_dict(manifest.get("strategy")).get("fusion"))
+    fundamental_weight = _as_float(fusion_config.get("fundamental_weight"))
+    technical_weight = _as_float(fusion_config.get("technical_weight"))
+    entry_threshold = _as_float(strategy_fusion.get("entry_threshold"))
+    fundamental_weight = 0.60 if fundamental_weight is None else fundamental_weight
+    technical_weight = 0.40 if technical_weight is None else technical_weight
+    entry_threshold = 0.20 if entry_threshold is None else entry_threshold
 
     mode = str(run_summary.get("mode") or "").strip()
     if not mode:
@@ -806,7 +866,13 @@ def load_state(
     if equity is None:
         equity = _as_float(run_summary.get("final_equity"))
     if equity is None:
+        equity = account_equity
+    if equity is None:
+        equity = _as_float(run_summary.get("equity"))
+    if equity is None:
         equity = _as_float(run_summary.get("initial_equity"))
+    if equity is None:
+        equity = account_balance
 
     missing_inputs = _json_list(fundamentals.get("missing_inputs"))
     stale_inputs = _json_list(fundamentals.get("stale_inputs"))
@@ -823,9 +889,15 @@ def load_state(
         for row in chart_bars
     ]
 
-    initial_equity = _as_float(run_summary.get("initial_equity")) or 0.0
-    equity_curve = [{"time": None, "equity": initial_equity}]
-    running = initial_equity
+    initial_equity = _as_float(run_summary.get("initial_equity"))
+    if initial_equity is None:
+        initial_equity = _as_float(run_summary.get("equity"))
+    if initial_equity is None:
+        initial_equity = account_balance
+    if initial_equity is None:
+        initial_equity = account_equity
+    equity_curve = [{"time": None, "equity": initial_equity}] if initial_equity is not None else []
+    running = initial_equity if initial_equity is not None else 0.0
     for position in reversed(positions):
         if position.get("close_time_utc"):
             pnl = _as_float(position.get("realized_pnl"))
@@ -833,14 +905,36 @@ def load_state(
                 running += pnl
                 equity_curve.append({"time": position.get("close_time_utc"), "equity": running})
 
-    if missing_inputs:
-        gate_blocker = f"missing macro input: {', '.join(missing_inputs)}"
-    elif stale_inputs:
-        gate_blocker = f"stale macro input: {', '.join(stale_inputs)}"
-    elif fusion_reasons:
-        gate_blocker = "; ".join(fusion_reasons[:2])
-    else:
-        gate_blocker = "no gate reason recorded"
+    daily_pnl = _as_float(risk_state.get("daily_pnl"))
+    if daily_pnl is None and (account_state or risk_state):
+        today = generated_at.date().isoformat()
+        try:
+            row = connection.execute(
+                "SELECT COALESCE(SUM(realized_pnl), 0) FROM positions "
+                "WHERE close_time_utc IS NOT NULL AND substr(close_time_utc, 1, 10) = ?",
+                (today,),
+            ).fetchone()
+            realized_today = _as_float(row[0]) if row is not None else 0.0
+        except sqlite3.Error:
+            realized_today = 0.0
+        daily_pnl = (realized_today or 0.0) + (account_profit or 0.0)
+
+    current_drawdown_pct = _as_float(risk_state.get("current_drawdown_pct"))
+    if current_drawdown_pct is None and equity is not None and initial_equity is not None:
+        peak = max(float(initial_equity), float(equity))
+        current_drawdown_pct = (
+            max(0.0, (peak - float(equity)) / peak * 100.0) if peak > 0 else 0.0
+        )
+
+    gate_blocker = (
+        _blockers.primary_blocker(
+            fundamentals,
+            technicals,
+            fusion,
+            manifest=manifest,
+        )
+        or "none"
+    )
 
     terminal = _json_dict(snapshot_market.get("terminal"))
     mt5_status = "unknown"
@@ -869,13 +963,13 @@ def load_state(
             "promotion_eligible": run_summary.get("promotion_eligible"),
             "is_finished": is_finished,
             "finished_at_utc": latest_run.get("finished_at_utc") if latest_run else None,
-            "initial_equity": run_summary.get("initial_equity"),
+            "initial_equity": initial_equity,
             "final_equity": run_summary.get("final_equity"),
             "equity": equity,
-            "daily_pnl": _as_float(risk_state.get("daily_pnl")),
-            "current_drawdown_pct": _as_float(
-                risk_state.get("current_drawdown_pct")
-            ),
+            "account_balance": account_balance,
+            "account_equity": account_equity,
+            "daily_pnl": daily_pnl,
+            "current_drawdown_pct": current_drawdown_pct,
             "daily_halt": risk_state.get("daily_halt"),
             "max_drawdown_halt": risk_state.get("max_drawdown_halt"),
             "kill_switch": risk_state.get("kill_switch"),
@@ -945,6 +1039,9 @@ def load_state(
                 "combined_score": _as_float(fusion.get("combined_score")),
                 "entry_candidate": bool(fusion.get("entry_candidate")),
                 "reasons": fusion_reasons,
+                "fundamental_weight": fundamental_weight,
+                "technical_weight": technical_weight,
+                "entry_threshold": entry_threshold,
             },
             "overseer": {
                 "verdict": overseer.get("verdict"),
@@ -953,6 +1050,8 @@ def load_state(
                 "confidence": overseer.get("confidence"),
             },
             "gate_blocker": gate_blocker,
+            "blocker_categories": blocker_categories,
+            "recommendation": recommendation,
             "account_trade_mode": account_trade_mode,
             "account_login": account_login,
             "agent_terminal_connected": terminal_connected,
@@ -968,9 +1067,11 @@ def load_state(
 # ---------------------------------------------------------------------------
 from .live_dashboard_ui import (  # noqa: E402
     render_feedback_page,
+    render_live_trading_page,
     render_operations_page,
     render_page,
     render_settings_page,
+    render_setup_page,
 )
 from .workspace_ui import render_workspace_page  # noqa: E402
 
@@ -2263,6 +2364,72 @@ def _stop_agent(server: "LiveDashboardServer") -> dict[str, Any]:
         return {"stopped": True}
 
 
+def _restart_argv(server: "LiveDashboardServer") -> list[str]:
+    """Build the CLI argv that relaunches this exact dashboard server."""
+    host, port = server.server_address[:2]
+
+    def _abs(value: Any) -> str:
+        path = Path(value)
+        return str(path if path.is_absolute() else (ROOT / path))
+
+    return [
+        sys.executable,
+        "-m",
+        "goldbot.cli",
+        "dashboard-live",
+        "--ledger",
+        _abs(server.ledger_path),
+        "--host",
+        str(host),
+        "--port",
+        str(int(port)),
+        "--refresh-seconds",
+        str(server.refresh_seconds),
+        "--max-rows",
+        str(server.max_rows),
+        "--profile",
+        _abs(server.profile),
+        "--macro-dir",
+        _abs(server.macro_dir),
+        "--manifest-rel",
+        str(server.manifest_rel),
+        "--interval-seconds",
+        str(server.interval_seconds),
+        "--bars",
+        str(server.bars),
+        "--context-bars",
+        str(server.context_bars),
+    ]
+
+
+def _spawn_restart_process(server: "LiveDashboardServer") -> subprocess.Popen:
+    """Launch a detached replacement dashboard server with the same configuration."""
+    argv = _restart_argv(server)
+    _, port = server.server_address[:2]
+    logs_dir = ROOT / "reports"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    out_path = logs_dir / f"dashboard-launch-{int(port)}.out.log"
+    err_path = logs_dir / f"dashboard-launch-{int(port)}.err.log"
+    env = os.environ.copy()
+    env["PYTHONUNBUFFERED"] = "1"
+    creationflags = 0
+    if sys.platform == "win32":
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+        )
+    with out_path.open("ab") as out_handle, err_path.open("ab") as err_handle:
+        return subprocess.Popen(
+            argv,
+            cwd=str(ROOT),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=out_handle,
+            stderr=err_handle,
+            creationflags=creationflags,
+            close_fds=True,
+        )
+
+
 def _same_origin(origin: str, host_header: str) -> bool:
     if not origin:
         return True
@@ -2368,6 +2535,30 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
             self._send_html(body, status=status)
             return
 
+        if path in ("/live-trading", "/live-trading/"):
+            try:
+                state = self._state()
+                body = render_live_trading_page(state, self.server.refresh_seconds).encode("utf-8")
+                status = HTTPStatus.OK
+            except Exception as exc:  # noqa: BLE001 - server must report, not crash
+                LOGGER.exception("live trading page render failed")
+                body = f"dashboard-live error: {type(exc).__name__}: {exc}".encode("utf-8")
+                status = HTTPStatus.INTERNAL_SERVER_ERROR
+            self._send_html(body, status=status)
+            return
+
+        if path in ("/setup", "/setup/"):
+            try:
+                state = self._state()
+                body = render_setup_page(state, self.server.refresh_seconds).encode("utf-8")
+                status = HTTPStatus.OK
+            except Exception as exc:  # noqa: BLE001 - server must report, not crash
+                LOGGER.exception("setup page render failed")
+                body = f"dashboard-live error: {type(exc).__name__}: {exc}".encode("utf-8")
+                status = HTTPStatus.INTERNAL_SERVER_ERROR
+            self._send_html(body, status=status)
+            return
+
         if path == "/manifest.webmanifest":
             self._send_static_file("manifest.webmanifest", "application/manifest+json; charset=utf-8")
             return
@@ -2419,7 +2610,11 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
 
         if path == "/operations":
             try:
-                body = render_operations_page().encode("utf-8")
+                try:
+                    state = self._state()
+                except Exception:  # noqa: BLE001 - operations stays readable without live state
+                    state = {}
+                body = render_operations_page(state).encode("utf-8")
                 status = HTTPStatus.OK
             except Exception as exc:  # noqa: BLE001 - server must report, not crash
                 LOGGER.exception("operations page render failed")
@@ -3302,6 +3497,49 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
             _json_response(self, HTTPStatus.OK, {"v": 1, "ok": True, "shutdown": True, "message": "dashboard is shutting down"})
             return
 
+        if path == "/api/server/restart":
+            if payload.get("confirm") != "RESTART SERVER":
+                _json_response(self, HTTPStatus.BAD_REQUEST, {"v": 1, "ok": False, "error": "confirm must be RESTART SERVER"})
+                return
+            _append_log("INFO", "dashboard restart requested by user")
+            bound_host, bound_port = self.server.server_address[:2]
+            _restart_target = self.server
+
+            def _restart() -> None:
+                # Non-daemon thread: the old process stays alive until the replacement is spawned.
+                time.sleep(0.3)
+                try:
+                    _stop_agent(_restart_target)
+                except Exception:  # noqa: BLE001 - restart must still proceed
+                    LOGGER.exception("agent stop before restart failed")
+                try:
+                    _restart_target.shutdown()
+                except Exception:  # noqa: BLE001
+                    LOGGER.exception("dashboard shutdown before restart failed")
+                try:
+                    _restart_target.server_close()
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    _spawn_restart_process(_restart_target)
+                except Exception:  # noqa: BLE001
+                    LOGGER.exception("dashboard restart spawn failed")
+
+            threading.Thread(target=_restart, daemon=False).start()
+            _json_response(
+                self,
+                HTTPStatus.OK,
+                {
+                    "v": 1,
+                    "ok": True,
+                    "restarting": True,
+                    "host": str(bound_host),
+                    "port": int(bound_port),
+                    "message": "dashboard is restarting on the same host and port",
+                },
+            )
+            return
+
         _json_response(self, HTTPStatus.NOT_FOUND, {"v": 1, "ok": False, "error": "not found"})
 
     def do_HEAD(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
@@ -3315,6 +3553,7 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
                 stale_after_seconds=max(30.0, self.server.refresh_seconds * 3.0),
                 agent_status=_agent_status(),
                 log_lines=_agent_log_lines(),
+                manifest_path=self.server.manifest_rel,
             )
         except Exception as exc:  # noqa: BLE001 - a bad read must not take the dashboard down
             LOGGER.exception("dashboard state read failed")
@@ -3337,6 +3576,8 @@ class LiveDashboardHandler(BaseHTTPRequestHandler):
             LOGGER.exception("dashboard profile spec failed")
             state["profile_spec"] = {}
         state["selected_profile"] = _profile_key(self.server.profile)
+        if str(state.get("account_profile") or "").strip().lower() in {"", "n/a"}:
+            state["account_profile"] = state["selected_profile"]
         state["expected_login"] = self.server.expected_login
         state["broker_utc_offset_minutes"] = self.server.broker_utc_offset_minutes
         state["account_settings"] = {
@@ -3573,6 +3814,40 @@ def serve_live_dashboard(
     )
     bound_host, bound_port = server.server_address[:2]
     url = f"http://{bound_host}:{bound_port}/"
+    if os.environ.get("QUANTMENT_AI_AUTORUN", "1").strip().lower() not in {"0", "false", "no"}:
+        try:
+            learning_interval = float(
+                os.environ.get(
+                    "QUANTMENT_AI_WORKER_INTERVAL_SECONDS",
+                    _ai_pipeline.DEFAULT_LEARNING_INTERVAL_SECONDS,
+                )
+            )
+        except ValueError:
+            learning_interval = _ai_pipeline.DEFAULT_LEARNING_INTERVAL_SECONDS
+        try:
+            research_interval = float(
+                os.environ.get(
+                    "QUANTMENT_RESEARCH_INTERVAL_SECONDS",
+                    _ai_pipeline.DEFAULT_RESEARCH_INTERVAL_SECONDS,
+                )
+            )
+        except ValueError:
+            research_interval = _ai_pipeline.DEFAULT_RESEARCH_INTERVAL_SECONDS
+        threading.Thread(
+            target=_ai_pipeline.run_learning_worker,
+            kwargs={
+                "ledger_path": ledger_path,
+                "interval_seconds": learning_interval,
+                "research_interval_seconds": research_interval,
+            },
+            name="quantment-learning-worker",
+            daemon=True,
+        ).start()
+        print(
+            "[dashboard-live] advisory learning worker: "
+            f"every {learning_interval:g}s, research every {research_interval:g}s "
+            "(read-only; no execution authority)"
+        )
     print(f"[dashboard-live] serving read-only dashboard at {url}")
     print(f"[dashboard-live] ledger: {Path(ledger_path).resolve()}")
     print(

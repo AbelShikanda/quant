@@ -10,6 +10,19 @@ import html
 import json
 from typing import Any
 
+from .live_trading_ui import (
+    DASH_CSS,
+    LT_CSS,
+    LT_JS,
+    THEME_BOOT,
+    THEME_CSS,
+    TRADE_HISTORY_CSS,
+    TRADE_HISTORY_JS,
+    build_dashboard_body,
+    build_live_trading_body,
+    build_trade_history_body,
+)
+
 
 def _e(value: Any) -> str:
     return html.escape("" if value is None else str(value))
@@ -33,11 +46,31 @@ def _card(node_id: str, title: str, subtitle: str, body: str, tone: str) -> str:
 
 
 _JS_HELPERS = r"""
-var byId = function (id) { return document.getElementById(id); };
+var _missingEl = document.createElement('div');
+_missingEl.close = function () {};
+_missingEl.showModal = function () {};
+var byId = function (id) { return document.getElementById(id) || _missingEl; };
 var escapeHtml = function (v) {
   return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
     return ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c];
   });
+};
+var localTimeText = function (value, options) {
+  if (!value) { return 'n/a'; }
+  var d = new Date(String(value));
+  if (isNaN(d.getTime())) { return String(value); }
+  var opts = options || {year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false};
+  try { return d.toLocaleString(undefined, opts); } catch (e) { return d.toLocaleString(); }
+};
+var localClock = function (value) {
+  if (!value) { return 'n/a'; }
+  var d = new Date(String(value));
+  if (isNaN(d.getTime())) { return String(value); }
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  return two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds());
+};
+var localTimeZoneName = function () {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'local time'; } catch (e) { return 'local time'; }
 };
 var toast = function (message) {
   var el = byId('toast');
@@ -473,8 +506,14 @@ function renderExecAnatomy(s) {
 
   var fund = fundamentals.score;
   var tech = technicals.score;
-  var fundContrib = (fund == null ? null : 0.55 * fund);
-  var techContrib = (tech == null ? null : 0.40 * tech);
+  var fundWeight = Number(fusion.fundamental_weight);
+  var techWeight = Number(fusion.technical_weight);
+  var entryThreshold = Number(fusion.entry_threshold);
+  if (!isFinite(fundWeight)) { fundWeight = 0.60; }
+  if (!isFinite(techWeight)) { techWeight = 0.40; }
+  if (!isFinite(entryThreshold)) { entryThreshold = 0.20; }
+  var fundContrib = (fund == null ? null : fundWeight * fund);
+  var techContrib = (tech == null ? null : techWeight * tech);
 
   var setText = function (id, text, cls) {
     var el = byId(id);
@@ -515,12 +554,19 @@ function renderExecAnatomy(s) {
   var fw = byId('anFundWord'); if (fw) { fw.textContent = fundWord; fw.className = 'anat-word ' + fundTone; }
   var tw = byId('anTechWord'); if (tw) { tw.textContent = techWord; tw.className = 'anat-word ' + techTone; }
   var cw = byId('anCallWord'); if (cw) { cw.textContent = callText; cw.className = 'anat-word ' + callCls; }
-  var fEl = byId('anFund'); if (fEl) { fEl.textContent = fundContrib == null ? '\u2014' : ('= ' + fmtSigned(fundContrib, 3)); fEl.className = 'anat-num ' + signCls(fundContrib); }
-  var tEl = byId('anTech'); if (tEl) { tEl.textContent = techContrib == null ? '\u2014' : ('= ' + fmtSigned(techContrib, 3)); tEl.className = 'anat-num ' + signCls(techContrib); }
-  var cEl = byId('anCombined'); if (cEl) { cEl.textContent = fmtSigned(fusion.combined_score, 3) + ' vs +0.200'; cEl.className = 'anat-num ' + signCls(fusion.combined_score); }
-  var csEl = byId('anCallSub'); if (csEl) { csEl.textContent = 'overseer ' + overseerDecision + ' \u00b7 needs \u2265 +0.200'; }
-  setBar('anFundBar', 0.55, fundContrib);
-  setBar('anTechBar', 0.40, techContrib);
+  var fEl = byId('anFund'); if (fEl) { fEl.textContent = fund == null ? '\u2014' : fmtSigned(fund, 3); fEl.className = 'anat-num ' + signCls(fund); }
+  var tEl = byId('anTech'); if (tEl) { tEl.textContent = tech == null ? '\u2014' : fmtSigned(tech, 3); tEl.className = 'anat-num ' + signCls(tech); }
+  var thresholdText = fmtSigned(entryThreshold, 3);
+  var cEl = byId('anCombined'); if (cEl) { cEl.textContent = fmtSigned(fusion.combined_score, 3) + ' vs ' + thresholdText; cEl.className = 'anat-num ' + signCls(fusion.combined_score); }
+  var csEl = byId('anCallSub'); if (csEl) { csEl.textContent = 'overseer ' + overseerDecision + ' \u00b7 needs \u2265 ' + thresholdText; }
+  var legendEl = byId('anatomyLegend');
+  if (legendEl) { legendEl.textContent = 'Combined score = ' + fundWeight.toFixed(2) + ' \u00d7 fundamentals + ' + techWeight.toFixed(2) + ' \u00d7 technicals \u00b7 entry gate \u2265 ' + thresholdText + ' with no blockers'; }
+  var fundCapEl = byId('anFundCap'); if (fundCapEl) { fundCapEl.textContent = '\u00d7 ' + fundWeight.toFixed(2) + ' \u2192 ' + (fundContrib == null ? '\u2014' : fmtSigned(fundContrib, 3)) + ' contribution'; }
+  var techCapEl = byId('anTechCap'); if (techCapEl) { techCapEl.textContent = '\u00d7 ' + techWeight.toFixed(2) + ' \u2192 ' + (techContrib == null ? '\u2014' : fmtSigned(techContrib, 3)) + ' contribution'; }
+  var fundDetailEl = byId('anFundDetail'); if (fundDetailEl) { fundDetailEl.textContent = 'score ' + (fund == null ? '\u2014' : fmtSigned(fund, 3)) + ' \u00d7 ' + fundWeight.toFixed(2) + ' \u2192 ' + (fundContrib == null ? '\u2014' : fmtSigned(fundContrib, 3)) + ' contribution'; }
+  var techDetailEl = byId('anTechDetail'); if (techDetailEl) { techDetailEl.textContent = 'score ' + (tech == null ? '\u2014' : fmtSigned(tech, 3)) + ' \u00d7 ' + techWeight.toFixed(2) + ' \u2192 ' + (techContrib == null ? '\u2014' : fmtSigned(techContrib, 3)) + ' contribution'; }
+  setBar('anFundBar', fundWeight, fundContrib);
+  setBar('anTechBar', techWeight, techContrib);
   setCenterFill('anCombinedFill', fusion.combined_score);
   var blocker = s.gate_blocker || (fusion.reasons && fusion.reasons.length ? fusion.reasons[fusion.reasons.length - 1] : '');
   var isBlock = !!blocker && blocker !== 'none' && blocker !== 'unknown';
@@ -537,7 +583,7 @@ function renderExecAnatomy(s) {
   var stamp = byId('anatomyStamp');
   if (stamp) {
     var last = s.latest_decision || {};
-    stamp.textContent = last.as_of_utc ? 'as of ' + String(last.as_of_utc).slice(11, 16) + 'Z' : '';
+    stamp.textContent = last.as_of_utc ? 'as of ' + localClock(last.as_of_utc) + ' local' : '';
   }
 
   var card = byId('managerCard');
@@ -560,6 +606,8 @@ function renderExecAnatomy(s) {
       orbWrap.setAttribute('aria-label', 'manager decision ' + decisionType + ' · ' + state.replace('state-', '') + ' · upstream ' + upstreamState);
     }
   }
+
+  renderRecommendation(s);
 
   var nodePanel = document.querySelector('.node-panel');
   if (nodePanel) {
@@ -654,6 +702,139 @@ function renderExecQuality(s) {
   setText('eqDemoPnl', (acct.total_pnl == null ? 'n/a' : (acct.total_pnl >= 0 ? '+' : '') + Number(acct.total_pnl).toFixed(2)), acct.total_pnl == null ? 'muted' : (acct.total_pnl >= 0 ? 'ok' : 'warn'));
 }
 
+function renderLiveDesk(s) {
+  s = s || {};
+  function el(id) { return document.getElementById(id); }
+  var decision = s.latest_decision || {};
+  var fusion = s.fusion || {};
+  var overseer = s.overseer || {};
+  var es = s.exec_quality || {};
+  var risk = s.risk_state || {};
+  var acct = es.account_summary || {};
+  var dType = String(decision.decision_type || '').toUpperCase();
+  var combined = fusion.combined_score;
+
+  var oppDir = el('ltOppDirection');
+  if (oppDir) {
+    if (dType === 'ENTER_LONG') { oppDir.textContent = 'BUY \u00b7 Long'; }
+    else if (dType === 'EXIT') { oppDir.textContent = 'EXIT \u00b7 Close position'; }
+    else if (dType) { oppDir.textContent = dType.replace(/_/g, ' '); }
+    else { oppDir.textContent = 'Awaiting evaluation'; }
+  }
+  var oppDirSub = el('ltOppDirectionSub');
+  if (oppDirSub) {
+    if (dType === 'ENTER_LONG') { oppDirSub.textContent = 'BUY means potential upward movement. Final permission still requires every safety check to pass.'; }
+    else if (dType === 'NO_TRADE') { oppDirSub.textContent = 'No trade: one or more deterministic gates are not satisfied. Waiting for the next evaluation.'; }
+    else if (dType === 'EXIT') { oppDirSub.textContent = 'Exit signal for an open exposure \u2014 risk exits are veto-immune.'; }
+    else { oppDirSub.textContent = 'The deterministic engine evaluates conditions each cycle.'; }
+  }
+
+  var bars = s.chart_bars || [];
+  var last = bars.length ? bars[bars.length - 1] : null;
+  var prev = bars.length > 1 ? bars[bars.length - 2] : null;
+  var priceEl = el('ltPrice');
+  var changeEl = el('ltPriceChange');
+  if (priceEl) { priceEl.textContent = last && last.close != null ? Number(last.close).toFixed(2) : '\u2014'; }
+  if (changeEl) {
+    if (last && prev && last.close != null && prev.close != null) {
+      var diff = Number(last.close) - Number(prev.close);
+      var pct = Number(prev.close) ? (diff / Number(prev.close)) * 100 : 0;
+      changeEl.textContent = (diff >= 0 ? '+' : '') + diff.toFixed(2) + ' (' + (diff >= 0 ? '+' : '') + pct.toFixed(2) + '%)';
+      changeEl.className = 'lt-price-change ' + (diff >= 0 ? 'pos' : 'neg');
+    } else {
+      changeEl.textContent = '\u2014';
+      changeEl.className = 'lt-price-change';
+    }
+  }
+
+  var wr = el('ltWinRate');
+  var wrSub = el('ltWinRateSub');
+  if (wr) {
+    if (acct.closed_trades && acct.wins != null) {
+      wr.textContent = ((Number(acct.wins) / Number(acct.closed_trades)) * 100).toFixed(1) + '%';
+      if (wrSub) { wrSub.textContent = acct.wins + ' wins / ' + acct.closed_trades + ' closed demo trades'; }
+    } else {
+      wr.textContent = '\u2014';
+      if (wrSub) { wrSub.textContent = 'No closed demo trades yet'; }
+    }
+  }
+
+  var sLabel = el('ltSentimentLabel');
+  var sNote = el('ltSentimentNote');
+  var sMeter = el('ltSentimentMeter');
+  var width = 50;
+  var tone = 'neutral';
+  var label = 'Neutral';
+  if (combined != null && !isNaN(Number(combined))) {
+    var c = Math.max(-1, Math.min(1, Number(combined)));
+    width = Math.max(4, Math.min(100, (c + 1) * 50));
+    if (c >= 0.2) { label = 'Bullish'; tone = 'pos'; }
+    else if (c <= -0.2) { label = 'Bearish'; tone = 'neg'; }
+  }
+  if (sLabel) { sLabel.textContent = label; sLabel.className = 'lt-sentiment-label ' + tone; }
+  if (sMeter) { sMeter.style.width = width.toFixed(0) + '%'; sMeter.className = 'lt-gauge-fill ' + tone; }
+  if (sNote) {
+    sNote.textContent = combined == null
+      ? 'Waiting for the latest evaluation.'
+      : 'Combined deterministic score ' + fmtScore(combined) + ' \u2014 an assessment of conditions, not a price forecast.';
+  }
+
+  var entryReady = !!(fusion.entry_candidate && decision.decision_type === 'ENTER_LONG');
+  var perm = el('oppPermission');
+  if (perm) {
+    perm.textContent = entryReady ? 'Approved for confirmation' : 'Blocked \u2014 conditions not met';
+    perm.className = entryReady ? 'pos' : 'warn';
+  }
+  var riskEl = el('oppRisk');
+  if (riskEl) {
+    var rs = risk.kill_switch ? 'Kill switch ARMED' : (risk.daily_halt ? 'Daily loss halt ON' : 'Normal \u2014 no risk halt');
+    var dd = risk.current_drawdown_pct != null ? Number(risk.current_drawdown_pct).toFixed(2) + '%' : 'n/a';
+    riskEl.textContent = rs + ' \u00b7 drawdown ' + dd;
+    riskEl.className = (risk.kill_switch || risk.daily_halt) ? 'neg' : '';
+  }
+  var predEl = el('oppPrediction');
+  if (predEl) {
+    var predWord = el('anPredWord');
+    predEl.textContent = predWord && predWord.textContent ? predWord.textContent : 'Prediction context pending';
+  }
+
+  var head = el('ltExecutionHeadline');
+  var detail = el('ltExecutionDetail');
+  if (head) {
+    if (risk.kill_switch || es.halt_flag) { head.textContent = 'Halted \u2014 execution is not permitted'; head.className = 'lt-exec-headline neg'; }
+    else if (!(s.agent && s.agent.running)) { head.textContent = 'Engine stopped \u2014 not evaluating'; head.className = 'lt-exec-headline neutral'; }
+    else if (entryReady) { head.textContent = 'Ready \u2014 awaiting execution confirmation'; head.className = 'lt-exec-headline pos'; }
+    else { head.textContent = 'Running \u2014 no authorised trade'; head.className = 'lt-exec-headline warn'; }
+  }
+  if (detail) {
+    detail.textContent = 'Mode: ' + String(s.mode || 'unknown').replace(/_/g, ' ')
+      + ' \u00b7 Profile: ' + String(s.account_profile || 'n/a')
+      + ' \u00b7 Gate: ' + String(s.gate_blocker || 'unknown');
+  }
+
+  var sess = el('ltSessionName');
+  if (sess) {
+    var h = new Date().getUTCHours();
+    sess.textContent = (h >= 12 && h < 21) ? 'London / New York'
+      : (h >= 7 && h < 12) ? 'London session'
+      : (h >= 21 || h < 6) ? 'Sydney / Tokyo'
+      : 'New York session';
+  }
+}
+
+function fmtHoldingDuration(openUtc) {
+  if (!openUtc) { return '\u2014'; }
+  var t = new Date(openUtc).getTime();
+  if (isNaN(t)) { return '\u2014'; }
+  var sec = Math.max(0, Math.floor((Date.now() - t) / 1000));
+  if (sec < 60) { return sec + 's'; }
+  var min = Math.floor(sec / 60);
+  if (min < 60) { return min + 'm'; }
+  var hr = Math.floor(min / 60);
+  if (hr < 24) { return hr + 'h ' + (min % 60) + 'm'; }
+  return Math.floor(hr / 24) + 'd ' + (hr % 24) + 'h';
+}
+
 function renderLiveTrades(state) {
   var positions = state.open_positions || [];
   var snapshot = state.latest_snapshot || {};
@@ -671,10 +852,11 @@ function renderLiveTrades(state) {
   if (!list || !count) { return; }
   count.textContent = String(positions.length) + ' open';
   if (!positions.length) {
-    list.innerHTML = '<p class="muted">No open positions.</p>';
+    list.innerHTML = '<div class="lt-empty">No open positions. When the engine opens a guarded demo trade it will appear here with entry, protective levels and floating P/L.</div>';
     return;
   }
-  var html = '';
+  var html = '<div class="lt-pos-table" role="table" aria-label="Open positions">'
+    + '<div class="lt-pos-head" role="row"><span>Instrument</span><span>Direction</span><span>Size</span><span>Entry</span><span>Current</span><span>Stop loss</span><span>Take profit</span><span>Floating P/L</span><span>Duration</span><span>Status</span><span></span></div>';
   for (var i = 0; i < positions.length; i += 1) {
     var p = positions[i];
     var side = p.side || 'LONG';
@@ -691,16 +873,24 @@ function renderLiveTrades(state) {
     var pnlClass = pnl == null ? '' : (pnl >= 0 ? 'pnl-positive' : 'pnl-negative');
     var pnlText = pnl == null ? 'n/a' : (pnl >= 0 ? '+' : '') + pnl.toFixed(2);
     var ticket = p.broker_position_ticket != null ? p.broker_position_ticket : '';
-    html += '<div class="trade-row' + rowClass + '">'
-      + '<div>' + escapeHtml(side) + '</div>'
-      + '<div>' + volume.toFixed(2) + ' @ ' + fmtNum(entry, 2) + '</div>'
-      + '<div>' + (price != null ? fmtNum(price, 2) : 'n/a') + '</div>'
-      + '<div class="' + pnlClass + '">' + escapeHtml(pnlText) + '</div>'
-      + '<div>SL ' + (stop == null ? 'n/a' : Number(stop).toFixed(2)) + '</div>'
-      + '<div>TP ' + (target == null ? 'n/a' : Number(target).toFixed(2)) + '</div>'
-      + '<button class="exit-trade-btn" data-ticket="' + escapeHtml(ticket) + '" data-id="' + escapeHtml(p.position_id || '') + '" type="button">END TRADE</button>'
+    var sideText = side === 'LONG' ? 'BUY' : 'SELL';
+    var dirClass = side === 'LONG' ? 'long' : 'short';
+    var dur = fmtHoldingDuration(p.open_time_utc || p.open_time || p.opened_at_utc);
+    html += '<div class="trade-row' + rowClass + '" role="row">'
+      + '<span class="lt-cell" data-label="Instrument">XAUUSD</span>'
+      + '<span class="lt-cell lt-dir ' + dirClass + '" data-label="Direction">' + escapeHtml(sideText) + ' \u00b7 ' + escapeHtml(side) + '<small>' + (side === 'LONG' ? 'upward' : 'downward') + '</small></span>'
+      + '<span class="lt-cell" data-label="Size">' + volume.toFixed(2) + ' lot</span>'
+      + '<span class="lt-cell" data-label="Entry">' + fmtNum(entry, 2) + '</span>'
+      + '<span class="lt-cell" data-label="Current">' + (price != null ? fmtNum(price, 2) : 'n/a') + '</span>'
+      + '<span class="lt-cell" data-label="Stop loss">' + (stop == null ? 'n/a' : Number(stop).toFixed(2)) + '</span>'
+      + '<span class="lt-cell" data-label="Take profit">' + (target == null ? 'n/a' : Number(target).toFixed(2)) + '</span>'
+      + '<span class="lt-cell ' + pnlClass + '" data-label="Floating P/L">' + escapeHtml(pnlText) + '</span>'
+      + '<span class="lt-cell" data-label="Duration">' + escapeHtml(dur) + '</span>'
+      + '<span class="lt-cell" data-label="Status"><span class="lt-badge">' + (p.close_time_utc ? 'Closed' : 'Open') + '</span></span>'
+      + '<span class="lt-cell lt-actions"><button class="exit-trade-btn" data-ticket="' + escapeHtml(ticket) + '" data-id="' + escapeHtml(p.position_id || '') + '" type="button" title="Close this demo position at market (requires END TRADE confirmation)">END TRADE</button></span>'
       + '</div>';
   }
+  html += '</div>';
   list.innerHTML = html;
 }
 
@@ -963,6 +1153,58 @@ function wireOrbTilt() {
   });
 }
 
+function renderRecommendation(s) {
+  var host = byId('recommendationCard');
+  if (!host) { return; }
+  var rec = s.recommendation || {};
+  var status = String(rec.status || 'UNAVAILABLE').toUpperCase();
+  var call = String(rec.recommendation || 'NOT_READY').replace(/_/g, ' ');
+  var callEl = byId('recHeadline');
+  if (callEl) { callEl.textContent = call; callEl.className = 'lt-rec-call ' + (call.indexOf('LONG') === 0 || call.indexOf('SHORT') === 0 ? 'tone-pass' : (status === 'STALE' ? 'tone-stale' : 'tone-warn')); }
+  var chip = byId('recStatusChip');
+  if (chip) { chip.textContent = status; chip.className = 'lt-chip ' + (status === 'PASS' ? 'lt-chip-demo' : (status === 'STALE' ? 'lt-chip-warn' : 'lt-chip-neutral')); }
+  var primary = rec.primary_horizon || 'n/a';
+  var summary = byId('recSummary');
+  if (summary) {
+    var bits = ['Primary horizon: ' + primary];
+    if (rec.direction) { bits.push('direction ' + String(rec.direction).toUpperCase()); }
+    if (rec.directional_accuracy != null) { bits.push('accuracy ' + (Number(rec.directional_accuracy) * 100).toFixed(1) + '%'); }
+    bits.push('independent samples ' + Number(rec.independent_samples || 0));
+    bits.push('calibration ' + String(rec.calibration_state || 'INSUFFICIENT_DATA').replace(/_/g, ' '));
+    summary.textContent = bits.join(' · ');
+  }
+  var reasonsEl = byId('recReasons');
+  if (reasonsEl) {
+    var reasons = rec.reasons || [];
+    reasonsEl.innerHTML = '<div class="lt-rec-reason-title">' + (status === 'PASS' ? 'Recommendation basis' : 'Why there is no recommendation yet') + '</div>' +
+      (reasons.length ? '<ul>' + reasons.map(function (reason) { return '<li>' + escapeHtml(reason) + '</li>'; }).join('') + '</ul>' : '<p class="muted">No blockers reported.</p>');
+  }
+  var reqBody = byId('recRequirementsBody');
+  if (reqBody) {
+    var reqs = rec.requirements || [];
+    reqBody.innerHTML = reqs.map(function (item) {
+      var st = String(item.status || 'BLOCKED').toUpperCase();
+      var cls = st === 'PASS' ? 'rec-pass' : (st === 'FAIL' ? 'rec-fail' : 'rec-warn');
+      return '<tr><td>' + escapeHtml(item.label || item.id || 'requirement') + '<div class="lt-meta">' + escapeHtml(item.reason || '') + '</div></td>' +
+        '<td>' + escapeHtml(item.required == null ? 'n/a' : String(item.required)) + '</td>' +
+        '<td>' + escapeHtml(item.actual == null ? 'n/a' : String(item.actual)) + '</td>' +
+        '<td><span class="rec-status ' + cls + '">' + escapeHtml(st) + '</span></td></tr>';
+    }).join('') || '<tr><td colspan="4">No requirement data.</td></tr>';
+  }
+  var hzBody = byId('recHorizonsBody');
+  if (hzBody) {
+    var horizons = rec.horizons || [];
+    hzBody.innerHTML = horizons.map(function (h) {
+      var acc = h.directional_accuracy == null ? 'n/a' : (Number(h.directional_accuracy) * 100).toFixed(1) + '%';
+      var ci = h.hit_rate_ci_low == null ? '' : ' (' + (Number(h.hit_rate_ci_low) * 100).toFixed(1) + '–' + (Number(h.hit_rate_ci_high) * 100).toFixed(1) + '%)';
+      var probs = h.probability_up == null ? 'n/a' : ('U ' + (Number(h.probability_up) * 100).toFixed(0) + '% / N ' + (Number(h.probability_neutral) * 100).toFixed(0) + '% / D ' + (Number(h.probability_down) * 100).toFixed(0) + '%');
+      return '<tr><td>' + escapeHtml(h.horizon_label || 'n/a') + '</td><td>' + escapeHtml(String(h.direction || 'n/a').toUpperCase()) + '</td><td>' + escapeHtml(probs) + '</td><td>' + acc + ci + '</td><td>' + Number(h.independent_samples || 0) + '</td></tr>';
+    }).join('') || '<tr><td colspan="5">No prediction horizons yet.</td></tr>';
+  }
+  var note = byId('recNote');
+  if (note) { note.textContent = rec.note || 'Advisory only. This recommendation cannot originate, size, block or submit an order.'; }
+}
+
 function updateState(data) {
   markConnOk();
   var s = data.state || data;
@@ -1005,7 +1247,7 @@ function updateState(data) {
   var headerUpdated = byId('headerLastUpdate');
   if (headerUpdated) {
     var stamp = s.generated_at_utc ? String(s.generated_at_utc) : new Date().toISOString();
-    headerUpdated.textContent = stamp.length >= 19 ? (stamp.slice(11, 19) + ' UTC') : stamp;
+    headerUpdated.textContent = localTimeText(stamp) + ' (' + localTimeZoneName() + ')';
   }
   setNodeState('execution', s.ledger_exists ? 'ok' : 'wait');
   var cycleText = byId('cycleProgressText');
@@ -1016,7 +1258,7 @@ function updateState(data) {
       var ageSec = Math.max(0, Math.round((new Date(s.generated_at_utc).getTime() - new Date(cycleStamp).getTime()) / 1000));
       if (isFinite(ageSec)) { cycleAge = ' · ' + ageSec + 's ago'; }
     }
-    cycleText.textContent = cycleStamp ? ('last decision ' + cycleStamp.slice(11, 19) + ' UTC' + cycleAge) : 'no decision timestamp yet · waiting';
+    cycleText.textContent = cycleStamp ? ('last decision ' + localClock(cycleStamp) + ' local' + cycleAge) : 'no decision timestamp yet · waiting';
   }
 
   byId('botChipValue').textContent = running ? 'RUNNING' : 'STOPPED';
@@ -1032,7 +1274,7 @@ function updateState(data) {
   if (heroDecision) {
     var heroType = decision.decision_type || 'WAITING';
     heroDecision.textContent = heroType;
-    var heroDecisionSub = decision.as_of_utc ? ('as of ' + String(decision.as_of_utc).slice(11, 16) + 'Z') : 'No decision loaded yet.';
+    var heroDecisionSub = decision.as_of_utc ? ('as of ' + localClock(decision.as_of_utc) + ' local') : 'No decision loaded yet.';
     if (decision.combined_score != null) { heroDecisionSub += ' · score ' + fmtScore(decision.combined_score); }
     if (s.gate_blocker) { heroDecisionSub += ' · ' + s.gate_blocker; }
     byId('heroDecisionSub').textContent = heroDecisionSub;
@@ -1040,7 +1282,11 @@ function updateState(data) {
     if (heroDecisionCard) {
       heroDecisionCard.setAttribute('data-tone', heroType === 'ENTER_LONG' ? 'green' : ((heroType === 'EXIT' || heroType === 'NO_TRADE') ? 'amber' : 'neutral'));
     }
-    var equityValue = s.equity != null ? s.equity : s.initial_equity;
+    var heroEquityEl = byId('heroEquity');
+    var heroEquityField = heroEquityEl ? heroEquityEl.getAttribute('data-account-field') : null;
+    var equityValue = (heroEquityField === 'balance' && s.account_balance != null)
+      ? s.account_balance
+      : (s.equity != null ? s.equity : (s.account_balance != null ? s.account_balance : s.initial_equity));
     byId('heroEquity').textContent = equityValue == null ? '—' : fmtNum(equityValue, 2);
     byId('heroEquitySub').textContent = (s.mode ? String(s.mode).replace(/_/g, ' ') : 'unknown mode') + ' · ' + (s.account_profile || 'n/a');
     var dailyPnl = s.daily_pnl;
@@ -1087,7 +1333,7 @@ function updateState(data) {
   var fundState = (fundMissing.length === 0 && fundStale.length === 0 && fundScore != null) ? 'ok' : (fundScore == null ? 'wait' : 'fail');
   setNodeState('fundamental', fundState);
   byId('kvFundScore').textContent = fmtScore(fundScore);
-  byId('kvFundStale').textContent = fundStale.length ? ('stale: ' + fundStale.join(', ')) : 'fresh';
+  byId('kvFundStale').textContent = fundStale.length ? ('decision snapshot stale: ' + fundStale.join(', ')) : 'decision snapshot fresh';
 
   var techValid = !!technicals.is_valid;
   setNodeState('technical', techValid ? 'ok' : 'wait');
@@ -1108,22 +1354,69 @@ function updateState(data) {
   byId('kvDrawdown').textContent = drawdown == null ? 'n/a' : Number(drawdown).toFixed(2) + '%';
   byId('kvKillSwitch').textContent = riskKillSwitch ? 'ON' : 'off';
 
-  var overrideOn = !!(byId('overrideBlocksToggle') && byId('overrideBlocksToggle').checked);
+  var overrideOn = demoOverrideEnabled();
+  var overrideBannerEl = byId('overrideBanner');
+  if (overrideBannerEl && overrideBannerEl.style) { overrideBannerEl.style.display = overrideOn ? 'block' : 'none'; }
   var entryReady = !!(fusion.entry_candidate && decision.decision_type === 'ENTER_LONG');
   byId('acceptBtn').disabled = !(entryReady || overrideOn);
   var acceptBtn = byId('acceptBtn');
   acceptBtn.classList.toggle('accept-ready', entryReady || overrideOn);
 
+  var macroProof = (s.proofs && s.proofs.macro) || {};
+  var liveMacroSeries = macroProof.series || [];
+  var liveMacroById = {};
+  for (var mi = 0; mi < liveMacroSeries.length; mi += 1) {
+    var ms = liveMacroSeries[mi] || {};
+    if (ms.input_id) { liveMacroById[ms.input_id] = ms; }
+  }
+  var snapshotAt = (s.latest_snapshot && s.latest_snapshot.captured_at_utc)
+    ? localClock(s.latest_snapshot.captured_at_utc) + ' local'
+    : 'n/a';
+  var macroCheckedAt = macroProof.checked_at_utc
+    ? localClock(macroProof.checked_at_utc) + ' local'
+    : 'n/a';
+  var liveStale = macroProof.blocking_stale_inputs || [];
+  var liveMissing = macroProof.blocking_missing_inputs || [];
+  var liveMacroText = (!macroProof.series || !macroProof.series.length)
+    ? 'not available'
+    : (macroProof.ok
+      ? ('OK at ' + macroCheckedAt + ' (no blocking stale or missing inputs)')
+      : ('BLOCKED at ' + macroCheckedAt + ' (stale: ' + (liveStale.join(', ') || 'none') + '; missing: ' + (liveMissing.join(', ') || 'none') + ')'));
+  if (byId('fundamentalsTiming')) {
+    byId('fundamentalsTiming').textContent = 'Decision snapshot as of ' + snapshotAt + ' · live macro ' + liveMacroText + '. The snapshot records what the last decision actually saw and is never rewritten.';
+  }
+  if (byId('liveMacroGate')) {
+    byId('liveMacroGate').textContent = 'Live macro now: ' + liveMacroText + '. The blocker above belongs to the last decision snapshot at ' + snapshotAt + '.';
+  }
+  var evWf = Number(fusion.fundamental_weight); if (!isFinite(evWf)) { evWf = 0.60; }
+  var evWt = Number(fusion.technical_weight); if (!isFinite(evWt)) { evWt = 0.40; }
+  var evFund = fundamentals.score;
+  var evTech = technicals.score;
+  var evLines = [];
+  if (evFund != null) { evLines.push('fundamental score ' + fmtSigned(evFund, 3) + ' × ' + evWf.toFixed(2) + ' = ' + fmtSigned(evWf * evFund, 3) + ' contribution'); }
+  if (evTech != null) { evLines.push('technical score ' + fmtSigned(evTech, 3) + ' × ' + evWt.toFixed(2) + ' = ' + fmtSigned(evWt * evTech, 3) + ' contribution'); }
+  if (fusion.combined_score != null) { evLines.push('combined ' + fmtSigned(fusion.combined_score, 3)); }
+  if (byId('evidenceScores')) {
+    byId('evidenceScores').textContent = evLines.length ? ('Decision scores: ' + evLines.join(' · ')) : 'Decision scores unavailable.';
+  }
   var comp = '';
   var components = fundamentals.components || [];
   for (var i = 0; i < components.length; i += 1) {
     var c = components[i];
-    comp += '<tr><td>' + escapeHtml(c.input_id) + '</td><td>' + escapeHtml(c.series_id) + '</td><td>' + fmtNum(c.value, 2) + '</td><td>' + fmtNum(c.weight, 2) + '</td><td class="' + (c.stale ? 'stale' : '') + '">' + (c.stale ? 'STALE' : 'ok') + '</td><td>' + escapeHtml(c.knowledge_time_utc || 'n/a') + '</td><td>' + escapeHtml(c.source_version || c.source_id || 'n/a') + '</td><td>' + escapeHtml(c.note) + '</td></tr>';
+    var live = liveMacroById[c.input_id] || {};
+    var liveStatus = live.status || 'n/a';
+    var liveAge = (typeof live.age_days === 'number')
+      ? (live.age_days.toFixed(1) + 'd / ' + (live.limit_days == null ? 'n/a' : live.limit_days) + 'd')
+      : '';
+    var liveText = liveStatus === 'ok' ? ('ok' + (liveAge ? ' · ' + liveAge : '')) : (liveStatus + (liveAge ? ' · ' + liveAge : ''));
+    var decisionText = c.stale ? 'STALE' : 'ok';
+    comp += '<tr><td>' + escapeHtml(c.input_id) + '</td><td>' + escapeHtml(c.series_id) + '</td><td>' + fmtNum(c.value, 2) + '</td><td>' + fmtNum(c.weight, 2) + '</td><td class="' + (c.stale ? 'stale' : '') + '">' + decisionText + '</td><td class="' + (liveStatus !== 'ok' ? 'stale' : '') + '">' + escapeHtml(liveText) + '</td><td>' + escapeHtml(localTimeText(live.knowledge_time_utc || c.knowledge_time_utc)) + '</td><td>' + escapeHtml(live.source_version || c.source_version || c.source_id || 'n/a') + '</td><td>' + escapeHtml(c.note) + '</td></tr>';
   }
-  byId('fundamentalsTable').innerHTML = '<table><thead><tr><th>Input</th><th>Series</th><th>Value</th><th>Weight</th><th>State</th><th>Knowledge time (UTC)</th><th>Source version</th><th>Note</th></tr></thead><tbody>' + (comp || '<tr><td colspan="8">no components</td></tr>') + '</tbody></table>';
+  byId('fundamentalsTable').innerHTML = '<table><thead><tr><th>Input</th><th>Series</th><th>Value (decision)</th><th>Weight</th><th>Decision snapshot</th><th>Live now</th><th>Live knowledge (local)</th><th>Source version</th><th>Note (decision)</th></tr></thead><tbody>' + (comp || '<tr><td colspan="9">no components</td></tr>') + '</tbody></table>';
 
   var technicalsHtml = '<table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>';
   technicalsHtml += '<tr><td>score</td><td>' + fmtScore(technicals.score) + '</td></tr>';
+  if (technicals.score != null) { technicalsHtml += '<tr><td>weight ' + evWt.toFixed(2) + ' → contribution</td><td>' + fmtSigned(evWt * technicals.score, 3) + '</td></tr>'; }
   var indicators = technicals.indicators || {};
   for (var key in indicators) {
     if (Object.prototype.hasOwnProperty.call(indicators, key)) {
@@ -1147,6 +1440,25 @@ function updateState(data) {
   byId('fusionReasons').innerHTML = '<ul>' + fusionHtml + '</ul>';
   byId('overseerVerdict').textContent = overseer.verdict || overseer.decision || 'n/a';
   byId('gateBlockerDetail').textContent = s.gate_blocker || 'unknown';
+  var blockerData = s.blocker_categories || {};
+  var blockerCounts = blockerData.counts || {};
+  var blockerLabels = blockerData.labels || {};
+  var blockerRowsHtml = '';
+  var blockerKeys = Object.keys(blockerLabels);
+  for (var bi = 0; bi < blockerKeys.length; bi += 1) {
+    var blockerKey = blockerKeys[bi];
+    var blockerCount = Number(blockerCounts[blockerKey] || 0);
+    blockerRowsHtml += '<tr><td>' + escapeHtml(blockerLabels[blockerKey]) + '<br><span class="muted">' + escapeHtml(blockerKey) + '</span></td><td>' + blockerCount + '</td></tr>';
+  }
+  var latestBlockers = blockerData.latest || [];
+  var latestBlockerText = latestBlockers.length
+    ? latestBlockers.map(function (key) { return blockerLabels[key] || key; }).join('; ')
+    : 'none (latest snapshot produced an entry candidate)';
+  if (byId('blockerCategories')) {
+    byId('blockerCategories').innerHTML =
+      '<p class="muted">Latest snapshot: ' + escapeHtml(latestBlockerText) + '. Counts cover ' + Number(blockerData.snapshots || 0) + ' persisted snapshots; a snapshot can have multiple blockers. Tracking only — no gate is changed.</p>' +
+      '<table><thead><tr><th>Category</th><th>Snapshots</th></tr></thead><tbody>' + blockerRowsHtml + '</tbody></table>';
+  }
 
   var logEl = byId('terminal');
   var allLogs = s.agent_logs || [];
@@ -1195,7 +1507,7 @@ function updateState(data) {
   renderPositionAggregate(s);
   renderEvidencePositions(s);
   var curve = s.equity_curve || [];
-  var lastEq = curve.length ? curve[curve.length - 1].equity : s.equity;
+  var lastEq = s.equity != null ? s.equity : (curve.length ? curve[curve.length - 1].equity : s.initial_equity);
   byId('equitySummary').textContent = 'equity ' + fmtNum(lastEq, 2) + ' dd ' + fmtNum(drawdown, 2) + '%';
   var ledgerBarCount = (s.counts && s.counts.chart_bars) || bars.length;
   byId('chartFooterText').textContent = bars.length
@@ -1206,6 +1518,7 @@ function updateState(data) {
   } else {
     byId('chartTimeRange').textContent = '';
   }
+  renderLiveDesk(s);
   drawChart(bars, s);
 }
 
@@ -1336,10 +1649,17 @@ function drawChart(bars, state) {
   canvas.height = Math.floor(height * 2);
   ctx.scale(2, 2);
   ctx.clearRect(0, 0, width, height);
-  ctx.fillStyle = '#0a0a0a';
+  var _cs = getComputedStyle(document.body);
+  var _cssVar = function (name, fallback) { var v = _cs.getPropertyValue(name); v = v ? v.trim() : ''; return v || fallback; };
+  var chartBg = _cssVar('--lt-inset', '#0E1325');
+  var upColor = _cssVar('--lt-pos', '#34D399');
+  var downColor = _cssVar('--lt-neg', '#F87171');
+  var mutedColor = _cssVar('--lt-muted', '#9298AB');
+  var warnColor = _cssVar('--lt-warn', '#FBBF24');
+  ctx.fillStyle = chartBg;
   ctx.fillRect(0, 0, width, height);
   if (!bars || bars.length < 2) {
-    ctx.fillStyle = '#4b5563';
+    ctx.fillStyle = mutedColor;
     ctx.font = '12px system-ui';
     ctx.fillText('No price history in ledger yet', 16, height / 2);
     return;
@@ -1362,8 +1682,8 @@ function drawChart(bars, state) {
     var yO = pad + (hi - b.open) * chartH / range;
     var yC = pad + (hi - b.close) * chartH / range;
     var up = b.close >= b.open;
-    ctx.fillStyle = up ? '#22c55e' : '#ef4444';
-    ctx.strokeStyle = up ? '#22c55e' : '#ef4444';
+    ctx.fillStyle = up ? upColor : downColor;
+    ctx.strokeStyle = up ? upColor : downColor;
     ctx.beginPath();
     ctx.moveTo(x + barW / 2, yH);
     ctx.lineTo(x + barW / 2, yL);
@@ -1378,9 +1698,9 @@ function drawChart(bars, state) {
   if (sideActive && openPositions.length) {
     var pos = openPositions[0];
     var lines = [];
-    if (pos.open_price != null) { lines.push([pos.open_price, '#fbbf24', 'Entry']); }
-    if (pos.stop_loss != null) { lines.push([pos.stop_loss, '#ef4444', 'Stop']); }
-    if (pos.take_profit != null) { lines.push([pos.take_profit, '#22c55e', 'Target']); }
+    if (pos.open_price != null) { lines.push([pos.open_price, warnColor, 'Entry']); }
+    if (pos.stop_loss != null) { lines.push([pos.stop_loss, downColor, 'Stop']); }
+    if (pos.take_profit != null) { lines.push([pos.take_profit, upColor, 'Target']); }
     for (var m = 0; m < lines.length; m += 1) {
       var p = lines[m][0];
       var c = lines[m][1];
@@ -1408,7 +1728,7 @@ function drawChart(bars, state) {
   ctx.setLineDash([]);
   ctx.fillStyle = 'rgba(156,163,175,.85)';
   ctx.font = '10px system-ui';
-  ctx.fillText(asOf ? 'as of ' + String(asOf).slice(11, 16) + 'Z' : 'now', width - 64, height - 4);
+  ctx.fillText(asOf ? 'as of ' + localClock(asOf) + ' local' : 'now', width - 110, height - 4);
 }
 
 var initialState = null;
@@ -1523,6 +1843,10 @@ byId('accountSaveBtn').addEventListener('click', function () {
 });
 
 var AUTO_EXEC_STORAGE_KEY = 'goldbot.autoExecute';
+var DEMO_OVERRIDE_STORAGE_KEY = 'goldbot.demoOverride';
+function demoOverrideEnabled() {
+  try { return localStorage.getItem(DEMO_OVERRIDE_STORAGE_KEY) === '1'; } catch (e) { return false; }
+}
 function autoExecutePreference() {
   try {
     var stored = localStorage.getItem(AUTO_EXEC_STORAGE_KEY);
@@ -1585,6 +1909,7 @@ byId('stopAgentBtn').addEventListener('click', function () {
 byId('overrideBlocksToggle').addEventListener('change', function (e) {
   var target = e.target || e.srcElement;
   var on = !!target.checked;
+  try { localStorage.setItem(DEMO_OVERRIDE_STORAGE_KEY, on ? '1' : '0'); } catch (err) {}
   byId('overrideBanner').style.display = on ? 'block' : 'none';
   byId('overrideToggleLabel').className = 'override-toggle' + (on ? ' on' : '');
   if (on) {
@@ -1592,8 +1917,10 @@ byId('overrideBlocksToggle').addEventListener('change', function (e) {
   } else {
     toast('DEMO OVERRIDE off.');
   }
-  state = JSON.parse(byId('appState').getAttribute('data-state'));
-  updateState({ v: 1, state: state });
+  if (byId('appState')) {
+    state = JSON.parse(byId('appState').getAttribute('data-state'));
+    updateState({ v: 1, state: state });
+  }
 });
 byId('profileSelect').addEventListener('change', function (e) {
   var target = e.target || e.srcElement;
@@ -1763,7 +2090,7 @@ byId('confirmExecuteBtn').addEventListener('click', function () {
   if (phrase !== 'SEND DEMO ORDER') { alert('Phrase must be SEND DEMO ORDER'); return; }
   byId('confirmExecuteBtn').disabled = true;
   byId('confirmExecuteBtn').textContent = 'Authorizing...';
-  postJson('/api/agent/execute', { confirm: phrase, override: !!byId('overrideBlocksToggle').checked }, function (err, result) {
+  postJson('/api/agent/execute', { confirm: phrase, override: demoOverrideEnabled() }, function (err, result) {
     if (err) {
       setButtonState('acceptBtn', 'Accept & Execute', false);
       setButtonState('confirmExecuteBtn', 'Authorize & Execute', false);
@@ -1836,7 +2163,7 @@ function padClock(n) { return (n < 10 ? '0' : '') + n; }
 function fmtUtcClock(value) {
   var d = value instanceof Date ? value : new Date(value);
   if (isNaN(d.getTime())) { return ''; }
-  return padClock(d.getUTCHours()) + ':' + padClock(d.getUTCMinutes()) + ':' + padClock(d.getUTCSeconds());
+  return padClock(d.getHours()) + ':' + padClock(d.getMinutes()) + ':' + padClock(d.getSeconds());
 }
 function setChartRefreshNote(text, cls) {
   var el = byId('chartRefreshNote');
@@ -1847,26 +2174,26 @@ function setChartRefreshNote(text, cls) {
 function describeChartFreshness(bars) {
   var checked = fmtUtcClock(new Date());
   if (!bars.length) {
-    setChartRefreshNote('checked ' + checked + ' UTC - no bars yet, start the agent', 'stale');
+    setChartRefreshNote('checked ' + checked + ' local - no bars yet, start the agent', 'stale');
     return { empty: true, text: 'No candlesticks in the ledger yet - start the agent.' };
   }
   var last = bars[bars.length - 1];
   var lastTime = new Date(last.time);
   if (isNaN(lastTime.getTime())) {
-    setChartRefreshNote('checked ' + checked + ' UTC - ' + bars.length + ' bars, time unknown', '');
+    setChartRefreshNote('checked ' + checked + ' local - ' + bars.length + ' bars, time unknown', '');
     return { empty: false, text: 'Candlesticks refreshed: ' + bars.length + ' bars.' };
   }
   var ageMinutes = Math.max(0, Math.floor((Date.now() - lastTime.getTime()) / 60000));
   var current = ageMinutes <= 30;
-  var note = 'checked ' + checked + ' UTC - last bar ' + fmtUtcClock(lastTime)
-    + ' UTC (' + ageMinutes + 'm old)'
+  var note = 'checked ' + checked + ' local - last bar ' + fmtUtcClock(lastTime)
+    + ' local (' + ageMinutes + 'm old)'
     + (current ? ' - current' : ' - stale, waiting on the agent');
   setChartRefreshNote(note, current ? 'fresh' : 'stale');
   return {
     empty: false,
     current: current,
     text: 'Candlesticks refreshed: ' + bars.length + ' bars, last bar ' + fmtUtcClock(lastTime)
-      + ' UTC (' + (current ? 'current' : ageMinutes + 'm old - stale') + ').'
+      + ' local (' + (current ? 'current' : ageMinutes + 'm old - stale') + ').'
   };
 }
 byId('refreshChartBtn').addEventListener('click', function () {
@@ -2120,7 +2447,7 @@ function renderIntelligence(data) {
   var anAiDetail = byId('anAiDetail');
   if (anAiDetail) {
     anAiDetail.textContent = aiNodeOk
-      ? ((assessment.model_id || 'model') + ' · advisory only · ' + String(assessment.created_at_utc || '').slice(11, 19) + ' UTC')
+      ? ((assessment.model_id || 'model') + ' · advisory only · ' + localClock(assessment.created_at_utc) + ' local')
       : ('Advisory only · ' + intelReason(data));
   }
   var heroAI = byId('heroAI');
@@ -2406,7 +2733,7 @@ function refreshQuantIntel() {
         headerVersion.textContent = 'UNAVAILABLE';
       }
     }
-    intelChip('intelFreshnessChip', anyOk ? ('UPDATED ' + new Date().toISOString().slice(11, 19) + 'Z') : 'UNAVAILABLE', anyOk ? 'green' : 'red');
+    intelChip('intelFreshnessChip', anyOk ? ('UPDATED ' + localClock(new Date())) : 'UNAVAILABLE', anyOk ? 'green' : 'red');
   });
 }
 
@@ -2631,7 +2958,7 @@ function renderFeedbackCounts() {
     '<span class="feedback-count-chip"><b>' + counts.done + '</b> done</span>';
 }
 
-function feedbackTime(value) { return String(value || '').replace('T', ' ').replace('Z', ' UTC'); }
+function feedbackTime(value) { return localTimeText(value); }
 
 function renderFeedbackItem(item) {
   var html = '<article class="feedback-item" data-id="' + item.id + '" data-severity="' + escapeHtml(item.severity) + '" data-status="' + escapeHtml(item.status) + '">';
@@ -3666,6 +3993,35 @@ td,th,.eq-value,.signal-score,.manager-decision,.ws-value,.intel-val{font-varian
 @media (prefers-reduced-motion:reduce){
   body,.cq-sidebar,.panel,.cq-hero-card,.state-strip{transition:none!important;animation:none!important}
 }
+
+/* Desk page IA: overview summary, live trading bands, setup page. */
+.overview-flow{display:flex;flex-direction:column;gap:14px;width:min(1640px,calc(100% - 32px));margin:14px auto 0}
+.overview-flow .cq-hero{width:100%;margin:0}
+.overview-links{padding:18px 20px}
+.overview-link-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:12px}
+.overview-link{display:flex;flex-direction:column;gap:5px;padding:13px 14px;border-radius:13px;border:1px solid rgba(148,163,184,.14);background:rgba(8,13,21,.6);text-decoration:none;color:#dbe5f0;transition:border-color .16s ease,transform .16s ease}
+.overview-link:hover,.overview-link:focus-visible{border-color:rgba(34,211,238,.4);transform:translateY(-1px);outline:none}
+.overview-link strong{font-size:13px;letter-spacing:.02em;color:#f1f5f9}
+.overview-link span{font-size:11.5px;line-height:1.5;color:#8ea0b5}
+.flow-band-title{margin:6px 2px -6px;font-size:11px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;color:#8093a8}
+.home-flow .top-panel-row,.home-flow .setup-grid{width:100%!important;margin:0!important}
+@media (max-width:700px){.overview-flow{width:calc(100% - 24px)}}
+
+/* Grouped navigation sidebar */
+.cq-sidebar{background:linear-gradient(180deg,#0E1325,#0B1020) !important;border-right:1px solid #252D42 !important}
+.cq-side-nav{gap:10px !important}
+.cq-side-group{display:flex;flex-direction:column;gap:2px}
+.cq-side-group-title{margin:4px 10px 3px;font-size:9px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:#5f6b82}
+.cq-side-nav a{display:flex;align-items:center;gap:9px;min-height:34px;padding:7px 10px;border-radius:8px;color:#9aa3b8;text-decoration:none;font-size:12px;font-weight:600;border:1px solid transparent}
+.cq-side-nav a:hover,.cq-side-nav a:focus-visible{color:#F1F2F8;background:rgba(139,92,246,.10);border-color:rgba(139,92,246,.25);outline:none}
+.cq-side-nav a.active{color:#EDE9FE;background:rgba(139,92,246,.16);border-color:rgba(139,92,246,.4)}
+.cq-side-svg{display:block}
+html.cq-sidebar-collapsed .cq-side-group-title{display:none}
+
+/* Header hide/reveal on scroll — all viewports */
+.state-strip,.lt-topbar{transition:transform .24s ease,opacity .18s ease !important}
+html.cq-header-hidden .state-strip,
+html.cq-header-hidden .lt-topbar{transform:translateY(calc(-100% - 24px)) !important;opacity:0 !important;pointer-events:none !important}
 """
 
 
@@ -3727,7 +4083,6 @@ _SIDEBAR_JS = r"""
     }
     function applyScroll() {
       ticking = false;
-      if (!isDesktop()) { setChromeHidden(false); return; }
       var y = window.pageYOffset || document.documentElement.scrollTop || 0;
       var delta = y - lastY;
       lastY = y;
@@ -3748,12 +4103,11 @@ _SIDEBAR_JS = r"""
     if (revealBtn) {
       revealBtn.addEventListener('click', revealChrome);
     }
-    var chromeHeader = document.querySelector('.state-strip');
-    if (chromeHeader) {
+    Array.prototype.forEach.call(document.querySelectorAll('.state-strip, .lt-topbar'), function (chromeHeader) {
       chromeHeader.addEventListener('focusin', revealChrome);
-    }
+    });
     window.addEventListener('resize', function () {
-      if (!isDesktop()) { setChromeHidden(false); }
+      setChromeHidden(false);
     }, { passive: true });
   } catch (e) {}
 })();
@@ -3761,30 +4115,72 @@ _SIDEBAR_JS = r"""
 
 
 def _sidebar_html(active: str, *, main: bool = False) -> str:
-    def link(key: str, main_href: str, sub_href: str, icon: str, label: str) -> str:
+    def icon(paths: str) -> str:
+        return (
+            '<svg class="cq-side-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" '
+            'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" '
+            'aria-hidden="true">' + paths + '</svg>'
+        )
+
+    icons = {
+        "dashboard": '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+        "live": '<path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 5-6"/>',
+        "positions": '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+        "history": '<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l3 2"/>',
+        "market": '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
+        "predictions": '<circle cx="12" cy="12" r="4"/><path d="M12 3v3"/><path d="M12 18v3"/><path d="M3 12h3"/><path d="M18 12h3"/>',
+        "research": '<path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/>',
+        "strategies": '<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/><circle cx="18" cy="18" r="2"/>',
+        "ai": '<path d="M12 3 4 7v10l8 4 8-4V7z"/><path d="m4 7 8 4 8-4"/><path d="M12 11v10"/>',
+        "diagnostics": '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
+        "setup": '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
+        "support": '<path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+        "settings": '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+    }
+
+    def link(key: str, main_href: str, sub_href: str, icon_key: str, label: str) -> str:
         href = main_href if main else sub_href
         cls = "active" if key == active else ""
         active_attr = ' aria-current="page"' if key == active else ""
         return (
-            f'<a href="{href}" class="{cls}"{active_attr} data-title="{label}">'
-            f'<span class="cq-side-ico" aria-hidden="true">{icon}</span>'
-            f'<span class="cq-side-label">{label}</span></a>'
+            f'<a href="{href}" class="{cls}"{active_attr} data-title="{_e(label)}">'
+            f'<span class="cq-side-ico" aria-hidden="true">{icon(icons[icon_key])}</span>'
+            f'<span class="cq-side-label">{_e(label)}</span></a>'
         )
 
-    nav_links = "".join(
-        [
-            link("overview", "#overview", "/#overview", "◉", "Overview"),
-            link("live", "#chartCard", "/#chartCard", "▤", "Live Trading"),
-            link("intelligence", "/intelligence", "/intelligence", "✦", "Market Intelligence"),
-            link("predictions", "/predictions", "/predictions", "◌", "Predictions"),
-            link("research", "/research", "/research", "⚗", "Research Lab"),
-            link("policies", "/policies", "/policies", "◎", "Adaptive Policies"),
-            link("performance", "/performance", "/performance", "▥", "Performance"),
-            link("ai", "/ai", "/ai", "✧", "AI & Models"),
-            link("operations", "/operations", "/operations", "⚙", "Operations"),
-            link("feedback", "/feedback", "/feedback", "✎", "Feedback"),
-            link("settings", "/settings", "/settings", "☰", "Settings"),
-        ]
+    groups = [
+        (
+            "Workspace",
+            [
+                link("overview", "#overview", "/", "dashboard", "Dashboard"),
+                link("live", "/live-trading", "/live-trading", "live", "Live Trading"),
+                link("positions", "/live-trading#liveTradesCard", "/live-trading#liveTradesCard", "positions", "Positions"),
+                link("performance", "/performance", "/performance", "history", "Trade History"),
+            ],
+        ),
+        (
+            "AI Tools",
+            [
+                link("intelligence", "/intelligence", "/intelligence", "market", "Market Analysis"),
+                link("predictions", "/predictions", "/predictions", "predictions", "Predictions"),
+                link("research", "/research", "/research", "research", "Research Lab"),
+                link("policies", "/policies", "/policies", "strategies", "Strategies"),
+                link("ai", "/ai", "/ai", "ai", "AI & Models"),
+            ],
+        ),
+        (
+            "System",
+            [
+                link("operations", "/operations", "/operations", "diagnostics", "Diagnostics"),
+                link("setup", "/setup", "/setup", "setup", "Setup & Preflight"),
+                link("feedback", "/feedback", "/feedback", "support", "Support"),
+                link("settings", "/settings", "/settings", "settings", "Settings"),
+            ],
+        ),
+    ]
+    nav_html = "".join(
+        '<div class="cq-side-group"><div class="cq-side-group-title">' + _e(title) + "</div>" + "".join(items) + "</div>"
+        for title, items in groups
     )
     return (
         '<aside class="cq-sidebar" id="cqSidebar" aria-label="Primary navigation">'
@@ -3792,7 +4188,7 @@ def _sidebar_html(active: str, *, main: bool = False) -> str:
         '<span class="cq-side-mark" aria-hidden="true"></span>'
         '<span class="cq-side-brand-text"><strong>Quantment</strong><small>Gold Bot · XAUUSD</small></span></a>'
         '<button id="cqSidebarToggle" class="cq-sidebar-toggle" type="button" aria-label="Collapse sidebar" aria-expanded="true" title="Collapse sidebar">‹</button>'
-        '<nav class="cq-side-nav" aria-label="Desk sections">' + nav_links + "</nav>"
+        '<nav class="cq-side-nav" aria-label="Desk sections">' + nav_html + "</nav>"
         '<div class="cq-side-foot"><div><span class="intel-chip tone-gold">DEMO ONLY</span> '
         '<span class="intel-chip tone-red">AI ADVISORY</span></div>'
         "<p>Local loopback · risk exits veto-immune · AI cannot execute.</p></div>"
@@ -3800,29 +4196,7 @@ def _sidebar_html(active: str, *, main: bool = False) -> str:
     )
 
 
-def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
-    profile = state.get("account_profile") or "n/a"
-    mode = str(state.get("mode") or "unknown").replace("_", " ").title()
-    agent = state.get("agent") or {}
-    running = bool(agent.get("running"))
-    mt5 = state.get("mt5") or {}
-    risk = state.get("risk_state") or {}
-    kill_switch = risk.get("kill_switch")
-    drawdown = risk.get("current_drawdown_pct")
-    expected_login = int(state.get("expected_login") or 0)
-    broker_offset = int(state.get("broker_utc_offset_minutes") or 0)
-    account_settings = state.get("account_settings") or {}
-    account_source = str(account_settings.get("source") or "default")
-    account_source_text = {
-        "saved": "Saved locally",
-        "cli": "Set by launcher flags",
-        "default": "Using defaults",
-    }.get(account_source, "Using defaults")
-    state_json = json.dumps(state, default=str, ensure_ascii=False)
-
-    body = f"""
-<a class="skip-link" href="#intelSection">Skip to Quant Intelligence</a>
-<div id="connBanner" class="conn-banner" role="alert" aria-live="assertive">
+_CONN_BANNERS_HTML = """<div id="connBanner" class="conn-banner" role="alert" aria-live="assertive">
   <span class="conn-dot" aria-hidden="true"></span>
   <span id="connBannerText">Dashboard server unreachable — this page is stale. The bot may still be running.</span>
   <span id="connBannerMeta" class="conn-meta"></span>
@@ -3831,68 +4205,9 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
   <span>A new dashboard shell is ready.</span>
   <button id="pwaUpdateBtn" class="btn btn-ghost btn-small" type="button">Reload to update</button>
   <span class="conn-meta">The update is applied only when you choose it.</span>
-</div>
-{_sidebar_html("overview", main=True)}
-<header class="state-strip" role="banner" id="overview">
-  <div class="brand">
-    <span class="logo"></span>
-    <div class="brand-text">
-      <h1>GOLD BOT <span class="brand-quant">QUANTMENT</span></h1>
-      <p>AI-Enhanced Quant Intelligence · Quantamental Agentic Desk · XAUUSD · DEMO ONLY</p>
-    </div>
-  </div>
-  <div class="header-center" aria-label="Service status">
-    <span class="hdr-pill" id="hdrTradingPill">TRADING <b id="hdrTradingState">—</b></span>
-    <span class="hdr-pill" id="hdrIntelligencePill">INTELLIGENCE <b id="hdrIntelligenceState">PENDING</b></span>
-    <span class="hdr-pill" id="hdrResearchPill">RESEARCH <b id="hdrResearchState">PENDING</b></span>
-    <span class="header-updated">UPDATED <b id="headerLastUpdate">—</b></span>
-  </div>
-  <div class="controls">
-    <label class="override-toggle auto-exec-toggle on" id="autoExecuteLabel" title="Standing authorization for guarded demo orders. ON by default; turn off to require Accept &amp; Execute. Applies when this dashboard starts the agent.">
-      <input type="checkbox" id="autoExecuteToggle" checked />
-      <span>AUTO EXECUTE</span>
-    </label>
-    <button id="startAgentBtn" class="btn btn-primary" type="button">{'Running' if running else 'Start Agent'}</button>
-    <button id="stopAgentBtn" class="btn btn-danger" type="button" {'disabled' if not running else ''}>Stop Agent</button>
-    <button id="killSwitchBtn" class="btn btn-kill-switch" type="button" title="EMERGENCY: flatten all XAUUSD demo positions and halt the bot">KILL SWITCH</button>
-    <button id="shutdownDashboardBtn" class="btn btn-danger btn-shutdown" type="button">Shutdown Dashboard</button>
-    <button id="installPwaBtn" class="btn btn-ghost" type="button" hidden title="Install the local dashboard as a desktop or phone app">Install App</button>
-    <span class="chip chip-neutral" id="headerVersionChip" title="Application version and build"><span class="chip-label">VER</span><span class="chip-value" id="headerVersionValue">—</span></span>
-    <a class="btn btn-ghost" href="/settings" title="Open operator settings, including AI integration">Settings</a>
-    <a class="btn btn-ghost" href="/feedback" title="Open the feedback and issues page">Feedback</a>
-    <label class="override-toggle" id="overrideToggleLabel" title="TESTING ONLY: bypass macro/fusion gates and allow a bare 0.01-lot demo order">
-      <input type="checkbox" id="overrideBlocksToggle" />
-      <span>DEMO OVERRIDE</span>
-    </label>
-    <div class="bell-wrap" id="bellWrap">
-      <button id="bellBtn" class="bell-btn" type="button" aria-label="Notifications" aria-expanded="false" aria-controls="notificationsDropdown">
-        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 22a2.4 2.4 0 0 0 2.4-2.4H9.6A2.4 2.4 0 0 0 12 22zm8-6.2-1.7-2.4v-5.2c0-3.1-1.7-5.6-4.4-6.4V6.6a1.9 1.9 0 0 0-3.8 0v1.2C7.4 3.7 5.7 6.1 5.7 9.2v5.2L4 15.8c-.4.7.1 1.5.9 1.5h14.2c.8 0 1.3-.8.9-1.5z"/></svg>
-        <span id="bellBadge" class="bell-badge">0</span>
-      </button>
-      <div id="notificationsDropdown" class="bell-dropdown" role="dialog" aria-label="Notifications" hidden>
-        <div class="bell-dropdown-header">
-          <span class="panel-title">Notifications</span>
-          <span id="bellSummary" class="muted">—</span>
-        </div>
-        <ul id="notificationsList" class="notifications"></ul>
-        <div class="bell-dropdown-footer muted">Proven (macro files / ledger / WGC file + ledger), never by clicking. WGC: weight 0, diagnostic, HUMAN_JUDGMENT — reconfirm the newest monthly file each month.</div>
-      </div>
-    </div>
-  </div>
-</header>
+</div>"""
 
-<div id="overrideBanner" class="banner banner-danger" style="display:none">DEMO OVERRIDE ACTIVE - macro/fusion gates are bypassed. This will place a bare 0.01 XAUUSD demo order if you click Accept &amp; Execute. For testing only.</div>
-<div id="haltBanner" class="halt-banner" role="alert">
-  <div class="halt-banner-text"><strong>Halt armed</strong> The emergency kill-switch flag is set. The agent refuses to run; no orders can be sent, even with <code>--auto-execute</code>. Only clear it when you are intentionally resuming demo trading.</div>
-  <button id="resumeTradingBtn" class="halt-banner-btn" type="button">RESUME TRADING</button>
-</div>
-
-
-
-
-
-<div class="top-panel-row">
-<section class="panel profile-panel profile-collapsed" id="profilePanel">
+_PROFILE_PANEL_HTML = """<section class="panel profile-panel profile-collapsed" id="profilePanel">
   <button class="profile-toggle" id="profileToggle" type="button" aria-expanded="false" aria-controls="profileBody">
     <span class="profile-toggle-left">
       <span class="profile-toggle-title">Account Profile</span>
@@ -3924,9 +4239,9 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
       </dl>
     </div>
   </div>
-</section>
+</section>"""
 
-<section class="panel mission-panel mission-collapsed" id="missionPanel">
+_MISSION_PANEL_HTML = """<section class="panel mission-panel mission-collapsed" id="missionPanel">
   <button class="mission-toggle" id="missionToggle" type="button" aria-expanded="false" aria-controls="missionBody">
     <span class="mission-toggle-left">
       <span class="mission-toggle-title">Mission — Demo to Live</span>
@@ -3943,50 +4258,9 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
     <ol class="gate-rows" id="missionGateList"></ol>
     <div class="mission-footer"><span id="missionNext" class="muted">next: ...</span><span id="missionComplete" class="mission-complete">0/7</span></div>
   </div>
-</section>
+</section>"""
 
-</div>
-
-<div class="setup-grid">
-<section class="panel account-panel" id="accountPanel">
-  <div class="account-header">
-    <div>
-      <h2 class="panel-title">Account &amp; Login</h2>
-      <p class="panel-subtitle">Set the demo account the bot must see. MT5 login happens in the terminal; no password is stored here.</p>
-    </div>
-    <span class="chip chip-neutral" id="accountMatchChip">MT5 LOGIN UNKNOWN</span>
-  </div>
-  <div class="account-form">
-    <label class="field"><span>Expected demo login</span>
-      <input id="expectedLoginInput" type="number" inputmode="numeric" min="1" step="1" value="{expected_login}" autocomplete="off">
-    </label>
-    <label class="field"><span>Broker UTC offset (minutes)</span>
-      <input id="brokerOffsetInput" type="number" inputmode="numeric" min="-720" max="840" step="15" value="{broker_offset}" autocomplete="off">
-    </label>
-    <div class="account-actions">
-      <button id="accountSaveBtn" class="btn btn-primary" type="button">Save account</button>
-      <span id="accountSaveStatus" class="account-save-status muted">{account_source_text}</span>
-    </div>
-  </div>
-  <p class="account-note">The bot never stores your MT5 password and never logs in to MT5. Log in to the demo account in the terminal, then save the expected login here. The agent refuses to start or send if the connected account does not match. Broker offset is human-confirmed and used for session/news timing.</p>
-</section>
-
-<section class="panel agent-steps" id="agentStepsPanel">
-  <h2 class="panel-title">Agent Steps</h2>
-  <ol class="steps" id="agentStepsList">
-    <li class="step" id="step-spawn"><span class="step-dot"></span> Spawn agent</li>
-    <li class="step" id="step-mt5"><span class="step-dot"></span> MT5 connection</li>
-    <li class="step" id="step-account"><span class="step-dot"></span> Demo account &amp; expected login</li>
-    <li class="step" id="step-macro"><span class="step-dot"></span> Macro inputs fresh</li>
-    <li class="step" id="step-decision"><span class="step-dot"></span> Strategy decision</li>
-    <li class="step" id="step-order"><span class="step-dot"></span> Order authorization</li>
-  </ol>
-  <p class="agent-steps-note" id="agentStepsNote">Click Start Agent to run the evaluation loop; watch the steps clear or see where it blocks.</p>
-</section>
-</div>
-
-<main class="home-flow" id="mainWorkspace">
-  <section class="panel node-panel home-section" id="architectureSection" aria-labelledby="architectureHeading">
+_ARCHITECTURE_SECTION_HTML = f"""<section class="panel node-panel home-section" id="architectureSection" aria-labelledby="architectureHeading">
     <h2 class="panel-title" id="architectureHeading">Agent Architecture</h2>
     <p class="panel-subtitle">Deterministic pipeline · Intelligence and Prediction are advisory stages only · Execution remains deterministic</p>
 
@@ -4011,9 +4285,9 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
       {_card("risk", "Risk Engine", "Veto-immune exits", '<div class="kv"><span>Drawdown</span><span id="kvDrawdown">…</span></div><div class="kv"><span>Kill switch</span><span id="kvKillSwitch">…</span></div>', "green")}
       {_card("execution", "Execution Layer", "Deterministic authority", '<div class="kv"><span>Mode</span><span>DEMO ONLY</span></div><div class="kv"><span>Owner</span><span>deterministic engine</span></div>', "green")}
     </div>
-  </section>
+  </section>"""
 
-  <section class="panel home-section vitals-section" id="vitalsSection" aria-labelledby="vitalsHeading">
+_VITALS_SECTION_HTML = """<section class="panel home-section vitals-section" id="vitalsSection" aria-labelledby="vitalsHeading">
     <div class="vitals-panel" id="vitalsPanel">
       <h3 class="vitals-title" id="vitalsHeading">Execution vitals <span class="vitals-live">live</span></h3>
       <div class="vital-group"><h4 class="vitals-group">Gates</h4>
@@ -4041,9 +4315,9 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
         <li><span class="eq-label">Demo P&amp;L</span><span class="eq-value" id="eqDemoPnl">&mdash;</span></li>
       </ul></div>
     </div>
-  </section>
+  </section>"""
 
-    <div class="panel manager-card home-section" id="managerCard">
+_MANAGER_CARD_HTML = """<div class="panel manager-card home-section" id="managerCard">
       <div class="orb-toast" id="orbToast" role="status" aria-live="polite"></div>
       <div class="manager-orb-wrap" id="managerOrbWrap" role="status" aria-label="current manager decision">
         <div class="orb-aura" aria-hidden="true"></div>
@@ -4091,21 +4365,21 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
           <h3 class="anatomy-title">Decision anatomy</h3>
           <span class="anatomy-stamp" id="anatomyStamp"></span>
         </div>
-        <p class="anatomy-legend">score = 0.55 × fundamentals + 0.40 × technicals · entry gate: ≥ +0.200 and no blockers</p>
+        <p class="anatomy-legend" id="anatomyLegend">Combined score = 0.60 × fundamentals + 0.40 × technicals · entry gate ≥ +0.200 with no blockers</p>
         <div class="anatomy-cols">
           <div class="anat-col">
             <div class="anat-col-head">Fundamental</div>
             <div class="anat-word" id="anFundWord">—</div>
             <div class="anatomy-track"><span class="anatomy-fill" id="anFundBar"></span></div>
-            <div class="anat-num" id="anFund">—</div>
-            <div class="anat-cap">0.55 × score</div>
+            <div class="anat-num" id="anFund">-</div>
+            <div class="anat-cap" id="anFundCap">score × 0.60 → contribution</div>
           </div>
           <div class="anat-col">
             <div class="anat-col-head">Technical</div>
             <div class="anat-word" id="anTechWord">—</div>
             <div class="anatomy-track"><span class="anatomy-fill" id="anTechBar"></span></div>
-            <div class="anat-num" id="anTech">—</div>
-            <div class="anat-cap">0.40 × score</div>
+            <div class="anat-num" id="anTech">-</div>
+            <div class="anat-cap" id="anTechCap">score × 0.40 → contribution</div>
           </div>
           <div class="anat-col anat-call">
             <div class="anat-col-head">The call</div>
@@ -4137,9 +4411,9 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
         <span class="cycle-label">CYCLE</span>
         <span class="cycle-text" id="cycleProgressText">waiting for state</span>
       </div>
-    </div>
+    </div>"""
 
-    <div class="panel chart-card home-section" id="chartCard">
+_CHART_CARD_HTML = """<div class="panel chart-card home-section" id="chartCard">
       <div class="chart-header">
         <h2 class="panel-title">XAUUSD · Candlesticks</h2>
         <div class="chart-tools">
@@ -4150,43 +4424,17 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
       </div>
       <canvas id="priceChart" aria-label="Price chart" height="260"></canvas>
       <div class="chart-footer"><span id="chartFooterText">bars will appear when the bot writes them to the ledger</span><span id="chartTimeRange" class="muted"></span></div>
-    </div>
+    </div>"""
 
-    <div class="panel opportunity-card home-section" id="opportunityCard">
-      <div class="opportunity-header">
-        <h2 class="panel-title">Opportunity</h2>
-        <p class="panel-subtitle" id="opportunityReason">{_e(state.get('gate_blocker') or 'unknown')}</p>
-      </div>
-      <div class="opportunity-body">
-        <div class="opportunity-signal">
-          <div class="signal-score" id="signalScore">—</div>
-          <div class="signal-label">combined score</div>
-          <div class="signal-bar"><span id="signalBar" style="width:0%"></span></div>
-        </div>
-        <dl class="opportunity-meta">
-          <div><dt>Fundamentals</dt><dd id="oppFundScore">—</dd></div>
-          <div><dt>Technicals</dt><dd id="oppTechScore">—</dd></div>
-          <div><dt>Overseer</dt><dd id="oppOverseerVerdict">—</dd></div>
-          <div><dt>Gate</dt><dd id="oppGate">—</dd></div>
-        </dl>
-        <div class="opportunity-actions">
-          <button class="btn btn-ghost" id="reviewEvidenceBtn" type="button">Review Evidence</button>
-          <button class="btn btn-secondary" id="declineBtn" type="button">Decline</button>
-          <button class="btn btn-execute" id="acceptBtn" type="button" disabled><svg class="lock-icon" id="acceptLock" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M17 8V7a5 5 0 0 0-10 0v1H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2h-1zm-9-1a3 3 0 0 1 6 0v1H8V7z"/></svg>Accept &amp; Execute</button>
-        </div>
-        <p class="hint">Accept &amp; Execute stays locked until every preflight item is PASS and the decision is ENTER_LONG.</p>
-      </div>
-    </div>
-
-    <div class="panel live-trades-card home-section" id="liveTradesCard">
+_LIVE_TRADES_CARD_HTML = """<div class="panel live-trades-card home-section" id="liveTradesCard">
       <div class="chart-header">
         <h2 class="panel-title">Live Positions</h2>
         <span id="liveTradesCount" class="badge badge-neutral">0 open</span>
       </div>
       <div id="liveTradesList" class="live-trades"><p class="muted">No open positions.</p></div>
-    </div>
+    </div>"""
 
-    <div class="panel evidence-grid home-section" id="evidenceGrid">
+_EVIDENCE_GRID_HTML = """<div class="panel evidence-grid home-section" id="evidenceGrid">
       <div class="evidence-item"><dt>Latest decisions</dt><dd id="latestDecisions" class="muted">—</dd></div>
       <div class="evidence-item"><dt>Recent orders</dt><dd id="recentOrders" class="muted">—</dd></div>
       <div class="evidence-item"><dt>Positions</dt><dd id="recentPositions" class="muted">—</dd></div>
@@ -4195,93 +4443,15 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
         <dt>Positions · aggregate <span class="agg-note" id="aggNote">all ledger rows</span><button class="trace-dl" id="downloadAllTracesBtn" type="button" title="Download every position plus its ledger trace as JSON">Download all</button></dt>
         <dd id="positionAggregate" class="muted">—</dd>
       </div>
-    </div>
+    </div>"""
 
-  <section class="panel terminal-panel home-section" id="terminalSection" aria-label="Agent Terminal">
-    <div class="status-rail" aria-label="Runtime status">
-      {_chip("Mode", mode, "neutral")}
-      {_chip("Profile", profile.upper(), "amber")}
-      <div class="chip chip-{'green' if running else 'neutral'}" id="botChip"><span class="chip-label">BOT</span><span class="chip-value" id="botChipValue">{'RUNNING' if running else 'STOPPED'}</span></div>
-      <div class="chip chip-{'green' if mt5.get('status') == 'up' else 'red'}" id="mt5Chip"><span class="chip-label">MT5</span><span class="chip-value" id="mt5ChipValue">{_e(str(mt5.get('status', 'unknown')).upper())}</span></div>
-      <div class="chip chip-{'red' if kill_switch else 'green'}" id="riskChip"><span class="chip-label">RISK</span><span class="chip-value" id="riskChipValue">DD {_e(drawdown)} KILL {'ON' if kill_switch else 'off'}</span></div>
-    </div>
-    <div class="terminal-header">
-      <h2 class="panel-title">Agent Terminal</h2>
-      <span id="terminalStatus" class="badge badge-{'green' if running else 'neutral'}">{'STREAMING' if running else 'IDLE'}</span>
-    </div>
-    <pre id="terminal" tabindex="0" aria-label="Agent output"></pre>
-    <div class="terminal-footer"><button class="btn btn-ghost" id="copyLogsBtn" type="button">Copy logs</button><span class="muted" id="logCount">0 lines</span></div>
-  </section>
-</main>
-
-<section class="panel intel-panel" id="intelSection" aria-labelledby="intelHeading">
-  <div class="intel-head">
-    <div>
-      <p class="intel-kicker">Advisory intelligence · isolated from execution</p>
-      <h2 class="intel-title" id="intelHeading">Quant Intelligence</h2>
-      <p class="panel-subtitle">Read-only views of the optional intelligence, prediction, policy and research services. The deterministic engine remains the sole execution authority.</p>
-    </div>
-    <div class="intel-badges" aria-label="Authority and freshness">
-      <span class="intel-chip tone-gold">ADVISORY ONLY</span>
-      <span class="intel-chip tone-red" id="authorityChip">AI CANNOT EXECUTE</span>
-      <span class="intel-chip tone-neutral" id="intelFreshnessChip">PENDING</span>
-    </div>
-  </div>
-  <div class="intel-page-links" aria-label="Dedicated intelligence workspaces">
-    <a href="/intelligence">Market Intelligence</a>
-    <a href="/predictions">Predictions</a>
-    <a href="/research">Research Lab</a>
-    <a href="/policies">Adaptive Policies</a>
-    <a href="/ai">AI &amp; Models</a>
-    <a href="/performance">Performance</a>
-    <a href="/operations">Operations</a>
-  </div>
-  <div class="intel-grid">
-    <article class="intel-card" id="intelCard" aria-live="polite">
-      <div class="intel-card-head"><h3 class="intel-card-title">AI Intelligence</h3><span class="intel-chip tone-neutral" id="intelStatus">PENDING</span></div>
-      <p class="intel-body" id="intelSummary">PENDING — waiting for the first refresh.</p>
-      <p class="intel-meta" id="intelMeta">No assessment loaded; nothing is assumed.</p>
-      <ul class="intel-list" id="intelFactors"></ul>
-    </article>
-    <article class="intel-card" id="predCard" aria-live="polite">
-      <div class="intel-card-head"><h3 class="intel-card-title">Predictions</h3><span class="intel-chip tone-neutral" id="predStatus">PENDING</span></div>
-      <ul class="intel-list" id="predRows"><li class="intel-row"><span class="intel-key">horizons</span><span class="intel-val">PENDING</span></li></ul>
-      <p class="intel-meta" id="predCalibration">PENDING — calibration state not loaded.</p>
-      <p class="intel-note" id="predNote">Probabilities are baseline model output, never a guarantee. Insufficient samples stay labelled INSUFFICIENT_DATA.</p>
-    </article>
-    <article class="intel-card" id="policyCard" aria-live="polite">
-      <div class="intel-card-head"><h3 class="intel-card-title">Policy Registry</h3><span class="intel-chip tone-neutral" id="policyStatus">PENDING</span></div>
-      <p class="intel-body" id="policyActive">PENDING — active policy not loaded.</p>
-      <p class="intel-meta" id="policyShadow">Shadow candidates: PENDING</p>
-      <p class="intel-note">Advisory parameters only. Promotion requires shadow evidence and explicit human approval; AI actors are refused.</p>
-    </article>
-    <article class="intel-card" id="coverageCard" aria-live="polite">
-      <div class="intel-card-head"><h3 class="intel-card-title">Data Coverage</h3><span class="intel-chip tone-neutral" id="coverageStatus">PENDING</span></div>
-      <ul class="intel-list" id="coverageRows"><li class="intel-row"><span class="intel-key">snapshot</span><span class="intel-val">PENDING</span></li></ul>
-      <p class="intel-note">Only persisted, point-in-time data is shown. H1 and D1 are not collected in v1 and always render UNAVAILABLE.</p>
-    </article>
-    <article class="intel-card" id="researchCard" aria-live="polite">
-      <div class="intel-card-head"><h3 class="intel-card-title">Research Engine</h3><span class="intel-chip tone-neutral" id="researchStatus">PENDING</span></div>
-      <ul class="intel-list" id="researchRuns"><li class="intel-row"><span class="intel-key">runs</span><span class="intel-val">PENDING</span></li></ul>
-      <p class="intel-note">Runs are reproducible, as-of filtered and immutable. Small samples are reported as INSUFFICIENT_DATA.</p>
-    </article>
-    <article class="intel-card" id="servicesCard" aria-live="polite">
-      <div class="intel-card-head"><h3 class="intel-card-title">Services &amp; Governance</h3><span class="intel-chip tone-neutral" id="servicesStatus">PENDING</span></div>
-      <ul class="intel-list" id="servicesList"><li class="intel-row"><span class="intel-key">services</span><span class="intel-val">PENDING</span></li></ul>
-      <p class="intel-meta" id="governanceLine">AI cannot execute · deterministic engine owns entries, exits, sizing, SL/TP and risk.</p>
-      <p class="intel-meta" id="deploymentLine">Deployment preview: NOT CONFIGURED · GitHub Pages only, never live data.</p>
-      <p class="intel-note"><a href="/settings">Open AI integration settings</a> — configure provider, endpoint, model and budget. API keys are stored server-side only and never shown back.</p>
-    </article>
-  </div>
-  <p class="intel-footnote" id="intelFootnote">States are reported honestly: NOT CONFIGURED, STALE, PENDING or UNAVAILABLE are shown rather than estimated values. Intelligence output is advisory and can never place, block, size or exit a trade.</p>
-</section>
-
-
-<dialog id="evidenceDrawer" class="modal">
+_DIALOGS_HTML = """<dialog id="evidenceDrawer" class="modal">
   <div class="modal-content">
     <div class="modal-header"><h2>Decision Evidence</h2><button class="icon-btn" id="closeEvidenceDrawerBtn" type="button" aria-label="Close">×</button></div>
     <div class="modal-body">
       <h3>Fundamentals</h3>
+      <p id="fundamentalsTiming" class="muted"></p>
+      <p id="evidenceScores" class="muted"></p>
       <div id="fundamentalsTable"></div>
       <h3>Technicals</h3>
       <div id="technicalsTable"></div>
@@ -4289,8 +4459,11 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
       <div id="fusionReasons"></div>
       <h3>Overseer</h3>
       <div id="overseerVerdict"></div>
-      <h3>Gate blocker</h3>
+      <h3>Gate blocker at last decision</h3>
       <p id="gateBlockerDetail" class="gate-blocker"></p>
+      <p id="liveMacroGate" class="muted"></p>
+      <h3>Blocker categories — tracking only</h3>
+      <div id="blockerCategories"></div>
     </div>
   </div>
 </dialog>
@@ -4362,23 +4535,184 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
 
 <div id="toast" class="toast"></div>
 
-<footer class="footer"><span>QUANTMENT · GOLD BOT · read-only trading dashboard + guarded executor + local feedback log (no MT5, no ledger writes) · loopback only · no scope changes</span><span>Risk exits are veto-immune. AI/intelligence is advisory only and can never execute. The Kill Switch button flattens positions and halts the bot via the guarded CLI.</span></footer>
-
-<nav class="mobile-bottom-nav" aria-label="Mobile navigation">
-  <a href="#overview"><span aria-hidden="true">◉</span><span>Overview</span></a>
-  <a href="#chartCard"><span aria-hidden="true">▤</span><span>Live</span></a>
-  <a href="#intelSection"><span aria-hidden="true">✦</span><span>Intelligence</span></a>
-  <a href="#liveTradesCard"><span aria-hidden="true">⇅</span><span>Positions</span></a>
-  <a href="/settings"><span aria-hidden="true">⋯</span><span>More</span></a>
-</nav>
-
-<div id="appState" data-state="{_e(state_json)}" hidden></div>
-<script>
-{_APP_JS}
-{_SIDEBAR_JS}
-</script>
 """
 
+
+def _header_html(running: bool) -> str:
+    return f"""<header class="state-strip" role="banner" id="overview">
+  <div class="brand">
+    <span class="logo"></span>
+    <div class="brand-text">
+      <h1>GOLD BOT <span class="brand-quant">QUANTMENT</span></h1>
+      <p>AI-Enhanced Quant Intelligence · Quantamental Agentic Desk · XAUUSD · DEMO ONLY</p>
+    </div>
+  </div>
+  <div class="header-center" aria-label="Service status">
+    <span class="hdr-pill" id="hdrTradingPill">TRADING <b id="hdrTradingState">—</b></span>
+    <span class="hdr-pill" id="hdrIntelligencePill">INTELLIGENCE <b id="hdrIntelligenceState">PENDING</b></span>
+    <span class="hdr-pill" id="hdrResearchPill">RESEARCH <b id="hdrResearchState">PENDING</b></span>
+    <span class="header-updated">UPDATED <b id="headerLastUpdate">—</b></span>
+  </div>
+  <div class="controls">
+    <label class="override-toggle auto-exec-toggle on" id="autoExecuteLabel" title="Standing authorization for guarded demo orders. ON by default; turn off to require Accept &amp; Execute. Applies when this dashboard starts the agent.">
+      <input type="checkbox" id="autoExecuteToggle" checked />
+      <span>AUTO EXECUTE</span>
+    </label>
+    <button id="startAgentBtn" class="btn btn-primary" type="button">{'Running' if running else 'Start Agent'}</button>
+    <button id="stopAgentBtn" class="btn btn-danger" type="button" {'disabled' if not running else ''}>Stop Agent</button>
+    <button id="installPwaBtn" class="btn btn-ghost" type="button" hidden title="Install the local dashboard as a desktop or phone app">Install App</button>
+    <div class="bell-wrap" id="bellWrap">
+      <button id="bellBtn" class="bell-btn" type="button" aria-label="Notifications" aria-expanded="false" aria-controls="notificationsDropdown">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 22a2.4 2.4 0 0 0 2.4-2.4H9.6A2.4 2.4 0 0 0 12 22zm8-6.2-1.7-2.4v-5.2c0-3.1-1.7-5.6-4.4-6.4V6.6a1.9 1.9 0 0 0-3.8 0v1.2C7.4 3.7 5.7 6.1 5.7 9.2v5.2L4 15.8c-.4.7.1 1.5.9 1.5h14.2c.8 0 1.3-.8.9-1.5z"/></svg>
+        <span id="bellBadge" class="bell-badge">0</span>
+      </button>
+      <div id="notificationsDropdown" class="bell-dropdown" role="dialog" aria-label="Notifications" hidden>
+        <div class="bell-dropdown-header">
+          <span class="panel-title">Notifications</span>
+          <span id="bellSummary" class="muted">—</span>
+        </div>
+        <ul id="notificationsList" class="notifications"></ul>
+        <div class="bell-dropdown-footer muted">Proven (macro files / ledger / WGC file + ledger), never by clicking. WGC: weight 0, diagnostic, HUMAN_JUDGMENT — reconfirm the newest monthly file each month.</div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<div id="overrideBanner" class="banner banner-danger" style="display:none">DEMO OVERRIDE ACTIVE - macro/fusion gates are bypassed. This will place a bare 0.01 XAUUSD demo order if you click Accept &amp; Execute. For testing only.</div>
+<div id="haltBanner" class="halt-banner" role="alert">
+  <div class="halt-banner-text"><strong>Halt armed</strong> The emergency kill-switch flag is set. The agent refuses to run; no orders can be sent, even with <code>--auto-execute</code>. Only clear it when you are intentionally resuming demo trading.</div>
+  <button id="resumeTradingBtn" class="halt-banner-btn" type="button">RESUME TRADING</button>
+</div>
+
+
+
+
+
+"""
+
+
+def _profile_mission_row_html(*, collapsed: bool = True) -> str:
+    profile = _PROFILE_PANEL_HTML
+    mission = _MISSION_PANEL_HTML
+    if not collapsed:
+        profile = profile.replace("profile-panel profile-collapsed", "profile-panel").replace('aria-expanded="false"', 'aria-expanded="true"')
+        mission = mission.replace("mission-panel mission-collapsed", "mission-panel").replace('aria-expanded="false"', 'aria-expanded="true"')
+    return '<div class="top-panel-row">\n' + profile + '\n' + mission + '\n</div>'
+
+
+def _setup_sections_html(expected_login: int, broker_offset: int, account_source_text: str) -> str:
+    return f"""<div class="setup-grid">
+<section class="panel account-panel" id="accountPanel">
+  <div class="account-header">
+    <div>
+      <h2 class="panel-title">Account &amp; Login</h2>
+      <p class="panel-subtitle">Set the demo account the bot must see. MT5 login happens in the terminal; no password is stored here.</p>
+    </div>
+    <span class="chip chip-neutral" id="accountMatchChip">MT5 LOGIN UNKNOWN</span>
+  </div>
+  <div class="account-form">
+    <label class="field"><span>Expected demo login</span>
+      <input id="expectedLoginInput" type="number" inputmode="numeric" min="1" step="1" value="{expected_login}" autocomplete="off">
+    </label>
+    <label class="field"><span>Broker UTC offset (minutes)</span>
+      <input id="brokerOffsetInput" type="number" inputmode="numeric" min="-720" max="840" step="15" value="{broker_offset}" autocomplete="off">
+    </label>
+    <div class="account-actions">
+      <button id="accountSaveBtn" class="btn btn-primary" type="button">Save account</button>
+      <span id="accountSaveStatus" class="account-save-status muted">{account_source_text}</span>
+    </div>
+  </div>
+  <p class="account-note">The bot never stores your MT5 password and never logs in to MT5. Log in to the demo account in the terminal, then save the expected login here. The agent refuses to start or send if the connected account does not match. Broker offset is human-confirmed and used for session/news timing.</p>
+</section>
+
+<section class="panel agent-steps" id="agentStepsPanel">
+  <h2 class="panel-title">Agent Steps</h2>
+  <ol class="steps" id="agentStepsList">
+    <li class="step" id="step-spawn"><span class="step-dot"></span> Spawn agent</li>
+    <li class="step" id="step-mt5"><span class="step-dot"></span> MT5 connection</li>
+    <li class="step" id="step-account"><span class="step-dot"></span> Demo account &amp; expected login</li>
+    <li class="step" id="step-macro"><span class="step-dot"></span> Macro inputs fresh</li>
+    <li class="step" id="step-decision"><span class="step-dot"></span> Strategy decision</li>
+    <li class="step" id="step-order"><span class="step-dot"></span> Order authorization</li>
+  </ol>
+  <p class="agent-steps-note" id="agentStepsNote">Click Start Agent to run the evaluation loop; watch the steps clear or see where it blocks.</p>
+</section>
+</div>
+
+"""
+
+
+def _opportunity_card_html(state: dict[str, Any]) -> str:
+    return f"""<div class="panel opportunity-card home-section" id="opportunityCard">
+      <div class="opportunity-header">
+        <h2 class="panel-title">Opportunity</h2>
+        <p class="panel-subtitle" id="opportunityReason">{_e(state.get('gate_blocker') or 'unknown')}</p>
+      </div>
+      <div class="opportunity-body">
+        <div class="opportunity-signal">
+          <div class="signal-score" id="signalScore">—</div>
+          <div class="signal-label">combined score</div>
+          <div class="signal-bar"><span id="signalBar" style="width:0%"></span></div>
+        </div>
+        <dl class="opportunity-meta">
+          <div><dt>Fundamentals score</dt><dd id="oppFundScore">-</dd></div>
+          <div><dt>Technicals score</dt><dd id="oppTechScore">-</dd></div>
+          <div><dt>Overseer</dt><dd id="oppOverseerVerdict">—</dd></div>
+          <div><dt>Gate</dt><dd id="oppGate">—</dd></div>
+        </dl>
+        <div class="opportunity-actions">
+          <button class="btn btn-ghost" id="reviewEvidenceBtn" type="button">Review Evidence</button>
+          <button class="btn btn-secondary" id="declineBtn" type="button">Decline</button>
+          <button class="btn btn-execute" id="acceptBtn" type="button" disabled><svg class="lock-icon" id="acceptLock" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M17 8V7a5 5 0 0 0-10 0v1H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2h-1zm-9-1a3 3 0 0 1 6 0v1H8V7z"/></svg>Accept &amp; Execute</button>
+        </div>
+        <p class="hint">Accept &amp; Execute stays locked until every preflight item is PASS and the decision is ENTER_LONG.</p>
+      </div>
+    </div>"""
+
+
+def _terminal_section_html(mode: str, profile: str, running: bool, mt5: dict[str, Any], kill_switch: Any, drawdown: Any) -> str:
+    return f"""<section class="panel terminal-panel home-section" id="terminalSection" aria-label="Agent Terminal">
+    <div class="status-rail" aria-label="Runtime status">
+      {_chip("Mode", mode, "neutral")}
+      {_chip("Profile", profile.upper(), "amber")}
+      <div class="chip chip-{'green' if running else 'neutral'}" id="botChip"><span class="chip-label">BOT</span><span class="chip-value" id="botChipValue">{'RUNNING' if running else 'STOPPED'}</span></div>
+      <div class="chip chip-{'green' if mt5.get('status') == 'up' else 'red'}" id="mt5Chip"><span class="chip-label">MT5</span><span class="chip-value" id="mt5ChipValue">{_e(str(mt5.get('status', 'unknown')).upper())}</span></div>
+      <div class="chip chip-{'red' if kill_switch else 'green'}" id="riskChip"><span class="chip-label">RISK</span><span class="chip-value" id="riskChipValue">DD {_e(drawdown)} KILL {'ON' if kill_switch else 'off'}</span></div>
+    </div>
+    <div class="terminal-header">
+      <h2 class="panel-title">Agent Terminal</h2>
+      <span id="terminalStatus" class="badge badge-{'green' if running else 'neutral'}">{'STREAMING' if running else 'IDLE'}</span>
+    </div>
+    <pre id="terminal" tabindex="0" aria-label="Agent output"></pre>
+    <div class="terminal-footer"><button class="btn btn-ghost" id="copyLogsBtn" type="button">Copy logs</button><span class="muted" id="logCount">0 lines</span></div>
+  </section>"""
+
+
+def _footer_html() -> str:
+    return """
+<footer class="footer"><span>QUANTMENT &middot; GOLD BOT &middot; read-only trading dashboard + guarded executor + local feedback log (no MT5, no ledger writes) &middot; loopback only &middot; no scope changes</span><span>Risk exits are veto-immune. AI/intelligence is advisory only and can never execute. The Kill Switch button flattens positions and halts the bot via the guarded CLI.</span></footer>
+
+<nav class="mobile-bottom-nav" aria-label="Mobile navigation">
+  <a href="/"><span aria-hidden="true">&#9670;</span><span>Overview</span></a>
+  <a href="/live-trading"><span aria-hidden="true">&#9678;</span><span>Live</span></a>
+  <a href="/intelligence"><span aria-hidden="true">&#9673;</span><span>Intelligence</span></a>
+  <a href="/live-trading#liveTradesCard"><span aria-hidden="true">&#9635;</span><span>Positions</span></a>
+  <a href="/setup"><span aria-hidden="true">&#9881;</span><span>Setup</span></a>
+</nav>
+"""
+
+
+def _page_html(
+    title: str,
+    body: str,
+    state: dict[str, Any],
+    extra_js: str = "",
+    *,
+    extra_css: str = "",
+    body_class: str = "",
+) -> str:
+    state_json = json.dumps(state, default=str, ensure_ascii=False)
+    class_attr = f' class="{_e(body_class)}"' if body_class else ""
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -4387,19 +4721,178 @@ def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
 <meta name="theme-color" content="#05070c">
 <meta name="color-scheme" content="dark">
 <meta name="description" content="Quantment Gold Bot agentic dashboard - read-only observer with guarded demo execution and advisory-only AI intelligence.">
-<title>Quantment · Gold Bot - Agentic Desk</title>
+<title>{_e(title)}</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="/assets/icon-192.png">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Quantment">
-<style>{_CSS}</style>
+<script>{THEME_BOOT}</script>
+<style>{_CSS}{extra_css}{THEME_CSS}</style>
 </head>
-<body>
+<body{class_attr}>
 {body}
+<div id="appState" data-state="{_e(state_json)}" hidden></div>
+<script>
+{_APP_JS}
+{_SIDEBAR_JS}
+{extra_js}
+</script>
 </body>
 </html>"""
+
+
+def _desk_state_defaults(state: dict[str, Any]) -> dict[str, Any]:
+    profile = state.get("account_profile") or "n/a"
+    mode = str(state.get("mode") or "unknown").replace("_", " ").title()
+    agent = state.get("agent") or {}
+    running = bool(agent.get("running"))
+    mt5 = state.get("mt5") or {}
+    risk = state.get("risk_state") or {}
+    account_settings = state.get("account_settings") or {}
+    account_source = str(account_settings.get("source") or "default")
+    account_source_text = {
+        "saved": "Saved locally",
+        "cli": "Set by launcher flags",
+        "default": "Using defaults",
+    }.get(account_source, "Using defaults")
+    return {
+        "profile": profile,
+        "mode": mode,
+        "running": running,
+        "mt5": mt5,
+        "kill_switch": risk.get("kill_switch"),
+        "drawdown": risk.get("current_drawdown_pct"),
+        "expected_login": int(state.get("expected_login") or 0),
+        "broker_offset": int(state.get("broker_utc_offset_minutes") or 0),
+        "account_source_text": account_source_text,
+    }
+
+
+def _overview_main_html() -> str:
+    return """
+<a class="skip-link" href="#mainWorkspace">Skip to main content</a>
+<main class="home-flow overview-flow" id="mainWorkspace">
+  <section class="cq-hero" aria-label="Desk summary">
+    <article class="cq-hero-card" id="heroDecisionCard" data-tone="neutral">
+      <div class="cq-hero-label">Latest decision</div>
+      <div class="cq-hero-value" id="heroDecision">&mdash;</div>
+      <div class="cq-hero-sub" id="heroDecisionSub">No decision loaded yet.</div>
+    </article>
+    <article class="cq-hero-card" id="heroPnlCard" data-tone="neutral">
+      <div class="cq-hero-label">Daily P&amp;L</div>
+      <div class="cq-hero-value" id="heroPnl">&mdash;</div>
+      <div class="cq-hero-sub" id="heroPnlSub">Drawdown &mdash; daily halt off</div>
+    </article>
+    <article class="cq-hero-card">
+      <div class="cq-hero-label">Equity</div>
+      <div class="cq-hero-value" id="heroEquity">&mdash;</div>
+      <div class="cq-hero-sub" id="heroEquitySub">No account loaded yet.</div>
+    </article>
+    <article class="cq-hero-card">
+      <div class="cq-hero-label">Open positions</div>
+      <div class="cq-hero-value" id="heroPositions">0</div>
+      <div class="cq-hero-sub" id="heroPositionsSub">Flat &mdash; no open exposure</div>
+    </article>
+    <article class="cq-hero-card">
+      <div class="cq-hero-label">Session</div>
+      <div class="cq-hero-value" id="heroSession">&mdash;</div>
+      <div class="cq-hero-sub" id="heroSessionSub">Agent stopped &mdash; DEMO ONLY</div>
+    </article>
+    <article class="cq-hero-card" id="heroAICard" data-tone="neutral">
+      <div class="cq-hero-label">AI advisory</div>
+      <div class="cq-hero-value" id="heroAI">&mdash;</div>
+      <div class="cq-hero-sub" id="heroAIMeta">Advisory only &mdash; cannot execute</div>
+    </article>
+  </section>
+  <section class="panel overview-links" aria-label="Desk workspaces">
+    <h2 class="panel-title">Desk Workspaces</h2>
+    <p class="panel-subtitle">Each surface answers one question. Overview is the glance; trading, setup and reference live on their own pages so detail stays readable.</p>
+    <div class="overview-link-grid">
+      <a class="overview-link" href="/live-trading"><strong>Live Trading</strong><span>Manager decision anatomy, XAUUSD candlesticks, opportunity actions, live positions, ledger evidence and the agent terminal.</span></a>
+      <a class="overview-link" href="/setup"><strong>Setup &amp; Preflight</strong><span>Account profile, demo-to-live mission gates, demo account and login, and the agent preflight checklist.</span></a>
+      <a class="overview-link" href="/intelligence"><strong>Market Intelligence</strong><span>Advisory AI summary, market structure, data provenance. AI cannot execute.</span></a>
+      <a class="overview-link" href="/operations"><strong>Operations</strong><span>Agent architecture, execution vitals, data coverage, services, governance and deployment status.</span></a>
+    </div>
+  </section>
+</main>
+"""
+
+
+def render_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
+    """Dashboard: premium at-a-glance overview with workspace shortcuts and desk status."""
+    d = _desk_state_defaults(state)
+    body = build_dashboard_body(
+        sidebar_html=_sidebar_html("overview", main=True),
+        banners_html=_CONN_BANNERS_HTML,
+        profile_mission_html=_profile_mission_row_html(collapsed=True),
+        dialogs_html=_DIALOGS_HTML,
+        footer_html=_footer_html(),
+        running=d["running"],
+        mode=d["mode"],
+    )
+    return _page_html(
+        "Quantment - Gold Bot - Dashboard",
+        body,
+        state,
+        extra_css=LT_CSS + DASH_CSS,
+        body_class="lt-page",
+    )
+
+
+def render_live_trading_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
+    """Live Trading: premium terminal layout (main workspace + right intelligence rail)."""
+    d = _desk_state_defaults(state)
+    body = build_live_trading_body(
+        sidebar_html=_sidebar_html("live", main=False),
+        banners_html=_CONN_BANNERS_HTML,
+        dialogs_html=_DIALOGS_HTML,
+        footer_html=_footer_html(),
+        running=d["running"],
+        mode=d["mode"],
+        profile=d["profile"],
+    )
+    return _page_html(
+        "Quantment - Gold Bot - Live Trading",
+        body,
+        state,
+        extra_css=LT_CSS,
+        extra_js=LT_JS,
+        body_class="lt-page",
+    )
+
+
+def render_setup_page(state: dict[str, Any], refresh_seconds: float = 2.0) -> str:
+    """Setup & Preflight: profile, mission gates, demo account and agent steps."""
+    d = _desk_state_defaults(state)
+    main = "".join(
+        [
+            '<a class="skip-link" href="#mainWorkspace">Skip to main content</a>',
+            '<main class="home-flow" id="mainWorkspace">',
+            '<p class="flow-band-title">Account Profile &amp; Mission</p>',
+            _profile_mission_row_html(collapsed=False),
+            '<p class="flow-band-title">Preflight</p>',
+            _setup_sections_html(d["expected_login"], d["broker_offset"], d["account_source_text"]),
+            "</main>",
+        ]
+    )
+    body = "".join(
+        [
+            _sidebar_html("setup", main=False),
+            _CONN_BANNERS_HTML,
+            "\n",
+            _header_html(d["running"]),
+            "\n",
+            main,
+            "\n",
+            _DIALOGS_HTML,
+            "\n",
+            _footer_html(),
+            "\n",
+        ]
+    )
+    return _page_html("Quantment - Gold Bot - Setup & Preflight", body, state)
 
 
 def render_feedback_page() -> str:
@@ -4439,7 +4932,8 @@ def render_feedback_page() -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Gold bot feedback and issues - bugs, improvements and ideas, copied out as Markdown tickets.">
 <title>Gold Bot - Feedback &amp; Issues</title>
-<style>{_CSS}</style>
+<script>{THEME_BOOT}</script>
+<style>{_CSS}{THEME_CSS}</style>
 </head>
 <body>
 {body}
@@ -4447,8 +4941,7 @@ def render_feedback_page() -> str:
 </html>"""
 
 
-def render_operations_page() -> str:
-    script = r"""
+_OPS_SCRIPT = r"""
 (function () {
   function text(id, value) { var el = document.getElementById(id); if (el) { el.textContent = value == null ? '' : String(value); } }
   function fetchJson(path) {
@@ -4462,78 +4955,69 @@ def render_operations_page() -> str:
   }).catch(function (e) { text('opsDeploymentStatus', 'UNAVAILABLE'); text('opsDeploymentDetail', String(e.message || e)); });
   fetchJson('/api/v1/governance').then(function (g) {
     var a = g.execution_authority || {};
-    text('opsAuthority', (a.owner || 'deterministic_engine') + ' · AI execute: ' + (a.ai_can_execute ? 'YES' : 'NO'));
+    text('opsAuthority', (a.owner || 'deterministic_engine') + ' - AI execute: ' + (a.ai_can_execute ? 'YES' : 'NO'));
     var gw = g.model_gateway || {};
-    text('opsGateway', (gw.provider || 'none') + ' · configured=' + (gw.configured ? 'true' : 'false') + ' · kill switch=' + (gw.kill_switch_engaged ? 'ENGAGED' : 'off') + ' · key present=' + (gw.api_key_present ? 'true' : 'false'));
+    text('opsGateway', (gw.provider || 'none') + ' - configured=' + (gw.configured ? 'true' : 'false') + ' - kill switch=' + (gw.kill_switch_engaged ? 'ENGAGED' : 'off') + ' - key present=' + (gw.api_key_present ? 'true' : 'false'));
     var p = g.active_policy || {};
     text('opsPolicy', p.policy_id || 'NOT CONFIGURED');
-  }).catch(function (e) { text('opsAuthority', 'UNAVAILABLE — ' + String(e.message || e)); text('opsGateway', 'UNAVAILABLE'); text('opsPolicy', 'UNAVAILABLE'); });
+  }).catch(function (e) { text('opsAuthority', 'UNAVAILABLE - ' + String(e.message || e)); text('opsGateway', 'UNAVAILABLE'); text('opsPolicy', 'UNAVAILABLE'); });
   fetchJson('/api/v1/system/services').then(function (d) {
     var list = d.services || [];
     var lines = [];
-    for (var i = 0; i < list.length; i += 1) { lines.push(String(list[i].name || 'service') + ': ' + String(list[i].status || 'UNKNOWN') + (list[i].reason ? ' — ' + list[i].reason : '')); }
+    for (var i = 0; i < list.length; i += 1) { lines.push(String(list[i].name || 'service') + ': ' + String(list[i].status || 'UNKNOWN') + (list[i].reason ? ' - ' + list[i].reason : '')); }
     text('opsServices', lines.length ? lines.join('\n') : 'none reported');
-  }).catch(function (e) { text('opsServices', 'UNAVAILABLE — ' + String(e.message || e)); });
+  }).catch(function (e) { text('opsServices', 'UNAVAILABLE - ' + String(e.message || e)); });
 })();
 """
-    body = f"""
-{_sidebar_html("operations", main=False)}
-<header class="state-strip" role="banner">
-  <div class="brand">
-    <span class="logo"></span>
-    <div class="brand-text">
-      <h1>GOLD BOT <span class="brand-quant">QUANTMENT</span></h1>
-      <p>System Operations · read-only health, governance &amp; deployment</p>
-    </div>
-  </div>
-  <div class="controls">
-    <a class="btn btn-primary" href="/" title="Back to the live trading dashboard">← Dashboard</a>
-    <a class="btn btn-ghost" href="/settings" title="AI and operator settings">Settings</a>
-    <a class="btn btn-ghost" href="/feedback" title="Feedback and issues">Feedback</a>
-  </div>
-</header>
-<main class="settings-page">
-  <section class="panel intel-panel" id="operationsSection" aria-labelledby="operationsHeading">
+
+
+def render_operations_page(state: dict[str, Any] | None = None) -> str:
+    """Operations: architecture, execution vitals, data coverage and system health."""
+    state = state if isinstance(state, dict) else {}
+    d = _desk_state_defaults(state)
+    main = "".join(
+        [
+            '<a class="skip-link" href="#mainWorkspace">Skip to main content</a>',
+            '<main class="home-flow" id="mainWorkspace">',
+            """<section class="panel home-section" id="operationsSection" aria-labelledby="operationsHeading">
     <div class="intel-head">
       <div>
-        <p class="intel-kicker">Read-only system view · no execution authority</p>
+        <p class="intel-kicker">Read-only system view &middot; no execution authority</p>
         <h2 class="intel-title" id="operationsHeading">System Operations</h2>
         <p class="panel-subtitle">Honest service, authority, policy and deployment status. Missing services render UNAVAILABLE/NOT CONFIGURED; nothing is inferred.</p>
       </div>
       <div class="intel-badges"><span class="intel-chip tone-gold">READ ONLY</span><span class="intel-chip tone-red">AI CANNOT EXECUTE</span></div>
     </div>
     <div class="intel-grid">
-      <article class="intel-card"><div class="intel-card-head"><h3 class="intel-card-title">Deployment</h3><span class="intel-chip tone-neutral" id="opsDeploymentStatus">PENDING</span></div><p class="intel-body" id="opsDeploymentDetail">Loading deployment status…</p><p class="intel-note"><a href="/settings">Settings</a> · Pages URL is shown only after a verified GitHub API response.</p></article>
+      <article class="intel-card"><div class="intel-card-head"><h3 class="intel-card-title">Deployment</h3><span class="intel-chip tone-neutral" id="opsDeploymentStatus">PENDING</span></div><p class="intel-body" id="opsDeploymentDetail">Loading deployment status...</p><p class="intel-note"><a href="/settings">Settings</a> &middot; Pages URL is shown only after a verified GitHub API response.</p></article>
       <article class="intel-card"><div class="intel-card-head"><h3 class="intel-card-title">Execution Authority</h3><span class="intel-chip tone-red">BOUNDARY</span></div><p class="intel-body" id="opsAuthority">PENDING</p><p class="intel-note">The deterministic engine owns entries, exits, sizing, SL/TP and risk limits.</p></article>
       <article class="intel-card"><div class="intel-card-head"><h3 class="intel-card-title">Model Gateway</h3><span class="intel-chip tone-neutral">SANITIZED</span></div><p class="intel-body" id="opsGateway">PENDING</p><p class="intel-note">No API key is ever included. Configure in <a href="/settings">Settings</a>.</p></article>
       <article class="intel-card"><div class="intel-card-head"><h3 class="intel-card-title">Active Policy</h3><span class="intel-chip tone-neutral">ADVISORY</span></div><p class="intel-body" id="opsPolicy">PENDING</p><p class="intel-note">Human-gated promotion only.</p></article>
       <article class="intel-card"><div class="intel-card-head"><h3 class="intel-card-title">Services</h3><span class="intel-chip tone-neutral">HEALTH</span></div><pre class="intel-body" id="opsServices" style="white-space:pre-wrap;margin:0">PENDING</pre></article>
+      <article class="intel-card" id="coverageCard" aria-live="polite"><div class="intel-card-head"><h3 class="intel-card-title">Data Coverage</h3><span class="intel-chip tone-neutral" id="coverageStatus">PENDING</span></div><ul class="intel-list" id="coverageRows"><li class="intel-row"><span class="intel-key">snapshot</span><span class="intel-val">PENDING</span></li></ul><p class="intel-note">Only persisted, point-in-time data is shown. H1 and D1 are not collected in v1 and always render UNAVAILABLE.</p></article>
     </div>
-  </section>
-</main>
-<footer class="footer"><span>QUANTMENT · GOLD BOT · operations · loopback only · no MT5 import · no ledger writes</span><span>Risk exits are veto-immune. AI is advisory only.</span></footer>
-<script>
-""" + script + "\n" + _SIDEBAR_JS + """
-</script>
-"""
-    return f"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#05070c">
-<meta name="color-scheme" content="dark">
-<meta name="description" content="Quantment Gold Bot system operations - read-only services, governance and deployment status.">
-<title>Quantment · Gold Bot - System Operations</title>
-<link rel="manifest" href="/manifest.webmanifest">
-<link rel="icon" type="image/png" sizes="192x192" href="/assets/icon-192.png">
-<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
-<style>{_CSS}</style>
-</head>
-<body>
-{body}
-</body>
-</html>"""
+  </section>""",
+            _ARCHITECTURE_SECTION_HTML,
+            _VITALS_SECTION_HTML,
+            "</main>",
+        ]
+    )
+    body = "".join(
+        [
+            _sidebar_html("operations", main=False),
+            _CONN_BANNERS_HTML,
+            "\n",
+            _header_html(d["running"]),
+            "\n",
+            main,
+            "\n",
+            _DIALOGS_HTML,
+            "\n",
+            _footer_html(),
+            "\n",
+        ]
+    )
+    return _page_html("Quantment - Gold Bot - System Operations", body, state, extra_js=_OPS_SCRIPT)
 
 
 _SETTINGS_JS = r"""
@@ -4743,6 +5227,217 @@ _SETTINGS_JS = r"""
 """
 
 
+_SETTINGS_CONTROLS_JS = r"""
+(function () {
+  function el(id) { return document.getElementById(id); }
+  function setStatus(text, tone) {
+    var box = el('serverControlStatus');
+    if (!box) { return; }
+    box.textContent = text || '';
+    box.className = 'settings-message ' + (tone || '');
+  }
+  function postJson(path, body, done) {
+    var req = new XMLHttpRequest();
+    req.open('POST', path, true);
+    req.setRequestHeader('Content-Type', 'application/json');
+    req.onreadystatechange = function () {
+      if (req.readyState !== 4) { return; }
+      var parsed = {};
+      try { parsed = JSON.parse(req.responseText || '{}'); } catch (e) {}
+      if (req.status >= 200 && req.status < 300) { done(null, parsed); }
+      else { done(new Error(parsed.error || ('request failed (' + req.status + ')')), parsed); }
+    };
+    req.send(JSON.stringify(body || {}));
+  }
+  function openDialog(id) { var d = el(id); if (d) { d.showModal(); } }
+  function closeDialog(id) { var d = el(id); if (d) { d.close(); } }
+  function trimmed(node) { return String(node && node.value != null ? node.value : '').replace(/^\s+|\s+$/g, ''); }
+
+  // ---- Restart dashboard server -------------------------------------------------
+  var restartBtn = el('restartServerBtn');
+  var restartPhrase = el('restartPhraseInput');
+  var confirmRestart = el('confirmRestartBtn');
+  if (restartBtn) {
+    restartBtn.addEventListener('click', function () {
+      if (restartPhrase) { restartPhrase.value = ''; }
+      if (confirmRestart) { confirmRestart.disabled = true; confirmRestart.textContent = 'Restart Server'; }
+      openDialog('restartModal');
+      try { if (restartPhrase) { restartPhrase.focus(); } } catch (e) {}
+    });
+  }
+  if (restartPhrase && confirmRestart) {
+    restartPhrase.addEventListener('input', function () {
+      confirmRestart.disabled = trimmed(restartPhrase) !== 'RESTART SERVER';
+    });
+  }
+  if (confirmRestart) {
+    confirmRestart.addEventListener('click', function () {
+      if (trimmed(restartPhrase) !== 'RESTART SERVER') { return; }
+      confirmRestart.disabled = true;
+      confirmRestart.textContent = 'Restarting...';
+      postJson('/api/server/restart', { confirm: 'RESTART SERVER' }, function (err) {
+        if (err) {
+          confirmRestart.disabled = false;
+          confirmRestart.textContent = 'Restart Server';
+          setStatus('Restart failed: ' + err.message, 'error');
+          return;
+        }
+        closeDialog('restartModal');
+        setStatus('Restarting dashboard server on the same host and port; waiting for it to come back...', 'warn');
+        var deadline = Date.now() + 90000;
+        var poll = function () {
+          fetch('/health', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (body) {
+            if (body && body.ok) {
+              setStatus('Dashboard server is back. Reloading...', 'ok');
+              window.location.reload();
+            } else if (Date.now() > deadline) {
+              window.clearInterval(timer);
+              setStatus('Server did not report healthy within 90s. Check reports/dashboard-launch-*.err.log, then reopen with the Gold Bot Dashboard shortcut.', 'error');
+            }
+          }).catch(function () {
+            if (Date.now() > deadline) {
+              window.clearInterval(timer);
+              setStatus('Server did not come back within 90s. Check reports/dashboard-launch-*.err.log, then reopen with the Gold Bot Dashboard shortcut.', 'error');
+            }
+          });
+        };
+        var timer = window.setInterval(poll, 1000);
+        window.setTimeout(poll, 3000);
+      });
+    });
+  }
+  ['closeRestartModalBtn', 'cancelRestartBtn'].forEach(function (id) {
+    var node = el(id);
+    if (node) { node.addEventListener('click', function () { closeDialog('restartModal'); }); }
+  });
+
+  // ---- Shutdown dashboard -------------------------------------------------------
+  var shutdownBtn = el('shutdownDashboardBtn');
+  if (shutdownBtn) { shutdownBtn.addEventListener('click', function () { openDialog('shutdownModal'); }); }
+  ['closeShutdownModalBtn', 'cancelShutdownBtn'].forEach(function (id) {
+    var node = el(id);
+    if (node) { node.addEventListener('click', function () { closeDialog('shutdownModal'); }); }
+  });
+  var confirmShutdown = el('confirmShutdownBtn');
+  if (confirmShutdown) {
+    confirmShutdown.addEventListener('click', function () {
+      confirmShutdown.disabled = true;
+      postJson('/api/server/shutdown', { confirm: 'SHUT DASHBOARD' }, function (err) {
+        if (err) {
+          confirmShutdown.disabled = false;
+          setStatus('Shutdown failed: ' + err.message, 'error');
+          return;
+        }
+        closeDialog('shutdownModal');
+        document.body.innerHTML = '<div class="panel" style="padding:40px;text-align:center;margin:48px auto;max-width:520px"><h2>Dashboard is shutting down</h2><p class="muted">You can close this tab. Reopen the dashboard with the Gold Bot Dashboard shortcut on your Desktop.</p></div>';
+      });
+    });
+  }
+
+  // ---- Kill switch --------------------------------------------------------------
+  var killBtn = el('killSwitchBtn');
+  var killPhrase = el('killSwitchPhraseInput');
+  var confirmKill = el('confirmKillSwitchBtn');
+  if (killBtn) {
+    killBtn.addEventListener('click', function () {
+      if (killPhrase) { killPhrase.value = ''; }
+      if (confirmKill) { confirmKill.disabled = true; }
+      openDialog('killSwitchModal');
+      try { if (killPhrase) { killPhrase.focus(); } } catch (e) {}
+    });
+  }
+  if (killPhrase && confirmKill) {
+    killPhrase.addEventListener('input', function () {
+      confirmKill.disabled = trimmed(killPhrase) !== 'FLATTEN AND HALT';
+    });
+  }
+  if (confirmKill) {
+    confirmKill.addEventListener('click', function () {
+      var phrase = trimmed(killPhrase);
+      if (phrase !== 'FLATTEN AND HALT') { return; }
+      confirmKill.disabled = true;
+      confirmKill.textContent = 'FLATTENING...';
+      postJson('/api/agent/kill-switch', { confirm: phrase }, function (err, result) {
+        confirmKill.disabled = false;
+        confirmKill.textContent = 'FLATTEN AND HALT';
+        closeDialog('killSwitchModal');
+        if (err) { setStatus('Kill switch failed: ' + err.message, 'error'); return; }
+        setStatus(result && result.ok ? 'Kill switch executed: positions flattened, bot halted.' : 'Kill switch failed; see the dashboard terminal for details.', result && result.ok ? 'ok' : 'error');
+      });
+    });
+  }
+  ['closeKillSwitchModalBtn', 'cancelKillSwitchBtn'].forEach(function (id) {
+    var node = el(id);
+    if (node) { node.addEventListener('click', function () { closeDialog('killSwitchModal'); }); }
+  });
+
+  // ---- Demo override (browser-local testing flag shared with Live Trading) ------
+  var OVERRIDE_KEY = 'goldbot.demoOverride';
+  var overrideBox = el('overrideBlocksToggle');
+  var overrideLabel = el('overrideToggleLabel');
+  var overrideState = el('demoOverrideState');
+  function overrideStored() {
+    try { return localStorage.getItem(OVERRIDE_KEY) === '1'; } catch (e) { return false; }
+  }
+  function renderOverride(on) {
+    if (overrideBox) { overrideBox.checked = !!on; }
+    if (overrideLabel) { overrideLabel.className = 'override-toggle' + (on ? ' on' : ''); }
+    if (overrideState) {
+      overrideState.textContent = on ? 'ACTIVE' : 'OFF';
+      overrideState.className = 'intel-chip ' + (on ? 'tone-red' : 'tone-neutral');
+    }
+  }
+  renderOverride(overrideStored());
+  if (overrideBox) {
+    overrideBox.addEventListener('change', function () {
+      var on = !!overrideBox.checked;
+      try { localStorage.setItem(OVERRIDE_KEY, on ? '1' : '0'); } catch (e) {}
+      renderOverride(on);
+      setStatus(on ? 'DEMO OVERRIDE active - macro/fusion gates are bypassed on Live Trading.' : 'DEMO OVERRIDE off.', on ? 'warn' : 'ok');
+    });
+  }
+
+  // ---- Appearance theme (browser-local, applied before paint by THEME_BOOT) ----
+  var themeSelect = el('themeSelect');
+  var themeCurrent = el('themeCurrent');
+  var THEME_KEY = 'goldbot.theme';
+  var THEMES = ['midnight', 'obsidian', 'aurora', 'ember', 'daylight'];
+  function currentTheme() {
+    var t = document.documentElement.getAttribute('data-theme') || 'midnight';
+    return THEMES.indexOf(t) === -1 ? 'midnight' : t;
+  }
+  function syncThemeUi() {
+    var t = currentTheme();
+    if (themeSelect) { themeSelect.value = t; }
+    if (themeCurrent) { themeCurrent.textContent = t.toUpperCase(); }
+  }
+  syncThemeUi();
+  if (themeSelect) {
+    themeSelect.addEventListener('change', function () {
+      var t = THEMES.indexOf(themeSelect.value) === -1 ? 'midnight' : themeSelect.value;
+      document.documentElement.setAttribute('data-theme', t);
+      try { localStorage.setItem(THEME_KEY, t); } catch (e) {}
+      syncThemeUi();
+      setStatus('Theme set to ' + t + '.', 'ok');
+    });
+  }
+
+  // ---- Application version & build ---------------------------------------------
+  var versionLine = el('settingsVersionLine');
+  if (versionLine) {
+    fetch('/api/v1/system/versions', { cache: 'no-store', credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      .then(function (r) { return r.json().then(function (b) { if (!r.ok || !b || b.ok === false) { throw new Error('HTTP ' + r.status); } return b.data; }); })
+      .then(function (data) {
+        var app = (data && data.application) || 'unknown';
+        var build = (data && data.build && data.build.id) || 'unstamped';
+        versionLine.textContent = 'Version v' + String(app) + ' \u00b7 build ' + String(build);
+      })
+      .catch(function () { versionLine.textContent = 'Version UNAVAILABLE'; });
+  }
+})();
+"""
+
+
 def render_settings_page() -> str:
     body = f"""
 {_sidebar_html("settings", main=False)}
@@ -4757,7 +5452,6 @@ def render_settings_page() -> str:
   <div class="controls">
     <a class="btn btn-primary" href="/" title="Back to the live trading dashboard">← Dashboard</a>
     <a class="btn btn-ghost" href="/operations" title="System operations and deployment status">Operations</a>
-    <a class="btn btn-ghost" href="/feedback" title="Feedback and issues">Feedback</a>
   </div>
 </header>
 
@@ -4846,7 +5540,7 @@ def render_settings_page() -> str:
       <article class="intel-card">
         <div class="intel-card-head"><h3 class="intel-card-title">Account &amp; Login</h3><span class="intel-chip tone-neutral">LOCAL</span></div>
         <p class="intel-body">Expected demo login and broker UTC offset stay on the live dashboard so they can be locked while the agent runs.</p>
-        <p class="intel-note"><a href="/#accountPanel">Open Account &amp; Login settings</a></p>
+        <p class="intel-note"><a href="/setup#accountPanel">Open Account &amp; Login settings</a></p>
       </article>
       <article class="intel-card">
         <div class="intel-card-head"><h3 class="intel-card-title">Deployment</h3><span class="intel-chip tone-neutral">READ ONLY</span></div>
@@ -4858,14 +5552,104 @@ def render_settings_page() -> str:
         <p class="intel-body">File bugs or improvement requests in the separate local feedback log; nothing is written to the trading ledger.</p>
         <p class="intel-note"><a href="/feedback">Open Feedback &amp; Issues</a></p>
       </article>
+      <article class="intel-card" id="appearanceCard">
+        <div class="intel-card-head"><h3 class="intel-card-title">Appearance</h3><span class="intel-chip tone-neutral" id="themeCurrent">MIDNIGHT</span></div>
+        <p class="intel-body">Choose the interface theme. Four dark palettes plus one light palette; saved in this browser only.</p>
+        <label class="settings-field" for="themeSelect"><span>Theme</span>
+          <select id="themeSelect">
+            <option value="midnight">Midnight — deep navy + purple (default)</option>
+            <option value="obsidian">Obsidian — graphite + blue</option>
+            <option value="aurora">Aurora — deep pine + emerald</option>
+            <option value="ember">Ember — warm charcoal + amber</option>
+            <option value="daylight">Daylight — light neutral + violet</option>
+          </select>
+        </label>
+        <p class="intel-note">The theme recolors the whole application. Execution, risk limits and data never change with the theme.</p>
+      </article>
+      <article class="intel-card" id="demoOverrideCard">
+        <div class="intel-card-head"><h3 class="intel-card-title">Demo Override</h3><span class="intel-chip tone-neutral" id="demoOverrideState">OFF</span></div>
+        <p class="intel-body">TESTING ONLY: bypass macro/fusion gates and allow a bare 0.01-lot XAUUSD demo order from Live Trading. Stored in this browser only; deterministic risk exits stay veto-immune.</p>
+        <label class="override-toggle" id="overrideToggleLabel" title="TESTING ONLY: bypass macro/fusion gates and allow a bare 0.01-lot demo order">
+          <input type="checkbox" id="overrideBlocksToggle" />
+          <span>DEMO OVERRIDE</span>
+        </label>
+        <p class="intel-note">Live Trading shows a red warning banner while this is active.</p>
+      </article>
+      <article class="intel-card" id="appVersionCard">
+        <div class="intel-card-head"><h3 class="intel-card-title">Application Version &amp; Build</h3><span class="intel-chip tone-neutral">LOCAL BUILD</span></div>
+        <p class="intel-body" id="settingsVersionLine">PENDING</p>
+        <p class="intel-note">Read from the local version registry via <code>/api/v1/system/versions</code>.</p>
+      </article>
     </div>
   </section>
+
+  <section class="panel intel-panel settings-card" id="serverControlsSection" aria-labelledby="serverControlsHeading">
+    <div class="intel-head">
+      <div>
+        <p class="intel-kicker">Local dashboard process &amp; emergency controls</p>
+        <h2 class="intel-title" id="serverControlsHeading">Server &amp; Emergency Controls</h2>
+        <p class="panel-subtitle">Restart or shut down this local dashboard server on the same host, port, ledger and profile, or arm the kill switch. Restarting or shutting down stops the dashboard-managed agent; the SQLite ledger is preserved. Risk exits remain veto-immune.</p>
+      </div>
+      <div class="intel-badges"><span class="intel-chip tone-gold">LOOPBACK ONLY</span><span class="intel-chip tone-red">DEMO ONLY</span></div>
+    </div>
+    <div class="settings-grid">
+      <article class="intel-card">
+        <div class="intel-card-head"><h3 class="intel-card-title">Restart Dashboard Server</h3><span class="intel-chip tone-neutral">LOCAL PROCESS</span></div>
+        <p class="intel-body">Stops this dashboard server and relaunches it detached with the same host, port, ledger, profile and agent settings. A running agent is stopped and must be started again.</p>
+        <div class="settings-actions"><button class="btn btn-primary" id="restartServerBtn" type="button">Restart Server</button></div>
+      </article>
+      <article class="intel-card">
+        <div class="intel-card-head"><h3 class="intel-card-title">Shutdown Dashboard</h3><span class="intel-chip tone-neutral">LOCAL PROCESS</span></div>
+        <p class="intel-body">Stops the local dashboard HTTP server and the dashboard-managed agent. Reopen with the Gold Bot Dashboard shortcut on your Desktop.</p>
+        <div class="settings-actions"><button class="btn btn-danger" id="shutdownDashboardBtn" type="button">Shutdown Dashboard</button></div>
+      </article>
+      <article class="intel-card">
+        <div class="intel-card-head"><h3 class="intel-card-title">Kill Switch</h3><span class="intel-chip tone-red">EMERGENCY</span></div>
+        <p class="intel-body">Immediately closes every open XAUUSD demo position at market, writes the halt flag and records a CRITICAL ledger incident. The agent refuses to run until explicitly resumed.</p>
+        <div class="settings-actions"><button class="btn btn-kill-switch" id="killSwitchBtn" type="button">KILL SWITCH</button></div>
+      </article>
+    </div>
+    <p class="settings-message" id="serverControlStatus" role="status" aria-live="polite"></p>
+  </section>
 </main>
+
+<dialog id="restartModal" class="modal">
+  <div class="modal-content modal-narrow">
+    <div class="modal-header"><h2>Restart dashboard server</h2><button class="icon-btn" id="closeRestartModalBtn" type="button" aria-label="Close">&times;</button></div>
+    <div class="modal-body">
+      <p class="muted">This stops the local dashboard server and its managed agent, then relaunches the server on the same host, port, ledger and profile. The ledger is not affected. If the agent was running, start it again after the page reloads.</p>
+      <label class="field"><span>Type RESTART SERVER to authorize</span><input id="restartPhraseInput" type="text" autocomplete="off" spellcheck="false" placeholder="RESTART SERVER"></label>
+      <div class="modal-actions"><button class="btn btn-secondary" id="cancelRestartBtn" type="button">Cancel</button><button class="btn btn-primary" id="confirmRestartBtn" type="button" disabled>Restart Server</button></div>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="shutdownModal" class="modal">
+  <div class="modal-content modal-narrow">
+    <div class="modal-header"><h2>Shut down the dashboard</h2><button class="icon-btn" id="closeShutdownModalBtn" type="button" aria-label="Close">&times;</button></div>
+    <div class="modal-body">
+      <p class="danger-text">This stops the local dashboard HTTP server and the local agent (if running). The SQLite ledger is not affected; your bot state is preserved.</p>
+      <p class="muted">Reopen the dashboard with the <strong>Gold Bot Dashboard</strong> shortcut on your Desktop, or by running <code>goldbot-launch.bat</code>.</p>
+      <div class="modal-actions"><button class="btn btn-secondary" id="cancelShutdownBtn" type="button">Cancel</button><button class="btn btn-danger" id="confirmShutdownBtn" type="button">Shut it down</button></div>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="killSwitchModal" class="modal">
+  <div class="modal-content modal-narrow">
+    <div class="modal-header"><h2 class="danger-text">KILL SWITCH</h2><button class="icon-btn" id="closeKillSwitchModalBtn" type="button" aria-label="Close">&times;</button></div>
+    <div class="modal-body">
+      <p class="danger-text">This IMMEDIATELY closes EVERY open XAUUSD demo position at market, writes <code>kill-switch.halt</code> (the agent refuses to run again), and records a CRITICAL incident in the ledger. It does not flatten other instruments and cannot undo a bad fill. Demo account only.</p>
+      <label class="field"><span>Type FLATTEN AND HALT to authorize</span><input id="killSwitchPhraseInput" type="text" autocomplete="off" spellcheck="false" placeholder="FLATTEN AND HALT"></label>
+      <div class="modal-actions"><button class="btn btn-secondary" id="cancelKillSwitchBtn" type="button">Cancel</button><button class="btn btn-kill-switch" id="confirmKillSwitchBtn" type="button" disabled>FLATTEN AND HALT</button></div>
+    </div>
+  </div>
+</dialog>
 
 <footer class="footer"><span>QUANTMENT · GOLD BOT · settings · loopback only · AI advisory only · no scope or risk changes</span><span>Explicit environment variables override saved AI settings. The deterministic engine remains the sole execution authority.</span></footer>
 
 <script>
-""" + _SETTINGS_JS + "\n" + _SIDEBAR_JS + """
+""" + _SETTINGS_JS + "\n" + _SETTINGS_CONTROLS_JS + "\n" + _SIDEBAR_JS + """
 </script>
 """
     return f"""<!doctype html>
@@ -4880,6 +5664,7 @@ def render_settings_page() -> str:
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="/assets/icon-192.png">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<script>{THEME_BOOT}</script>
 <style>{_CSS}
 .settings-page{{max-width:1100px;margin:0 auto;padding:14px 16px 40px;display:flex;flex-direction:column;gap:14px}}
 .settings-form{{margin-top:10px}}
@@ -4897,6 +5682,7 @@ def render_settings_page() -> str:
 .settings-test-result.error{{color:#fecaca;border-color:rgba(239,68,68,.35);background:rgba(239,68,68,.06)}}
 .notice-box{{margin-top:12px;border:1px solid rgba(34,211,238,.25);background:rgba(34,211,238,.05);border-radius:10px;padding:10px 12px;font-size:11.5px;color:#cbd5e1;line-height:1.5}}
 @media (max-width:900px){{body{{padding-bottom:20px}}}}
+{THEME_CSS}
 </style>
 </head>
 <body>

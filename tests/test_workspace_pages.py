@@ -62,6 +62,25 @@ def test_predictions_research_policies_performance_use_read_only_endpoints() -> 
     assert "static report dashboard" in perf.lower()
 
 
+def test_readable_fact_views_keep_collapsible_raw_json() -> None:
+    intel = render_workspace_page("intelligence")
+    assert 'id="wsProvenance"' in intel
+    assert 'id="wsProvenanceRaw"' in intel
+    assert "<summary>Raw JSON</summary>" in intel
+    policies = render_workspace_page("policies")
+    assert 'id="wsPolicyParams"' in policies
+    assert 'id="wsPolicyMeta"' in policies
+    assert 'id="wsPolicyParamsRaw"' in policies
+    assert "<summary>Raw policy JSON</summary>" in policies
+    ai = render_workspace_page("ai")
+    assert 'id="wsGateway"' in ai
+    assert 'id="wsGatewayRaw"' in ai
+    assert "wsFactsGroups" in ai
+    for page in (intel, policies, ai):
+        assert "wsHuman" in page
+        assert "wsFactCell" in page
+
+
 def test_workspace_http_routes_return_pages_with_sidebar(tmp_path: Path) -> None:
     ledger = tmp_path / "workspace.sqlite"
     _populate_ledger(ledger, finished=False, mode="demo_live")

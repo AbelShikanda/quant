@@ -3,7 +3,9 @@ from __future__ import annotations
 import hashlib
 import json
 import socket
+import sqlite3
 import threading
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -30,7 +32,11 @@ from goldbot.live_dashboard import (
     _payload_flag,
     load_state,
     make_server,
+)
+from goldbot.live_dashboard_ui import (
+    render_live_trading_page,
     render_page,
+    render_setup_page,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -228,9 +234,56 @@ def test_load_state_reads_live_demo_run(tmp_path: Path) -> None:
     assert state["counts"]["fills"] == 1
     assert state["counts"]["strategy_decisions"] == 1
     assert state["latest_decision"]["overseer_verdict"] == "approved"
+    assert state["fusion"]["fundamental_weight"] == 0.6
+    assert state["fusion"]["technical_weight"] == 0.4
+    assert state["fusion"]["entry_threshold"] == 0.2
     assert state["stale"] is False
     assert state["last_activity_age_seconds"] == 5
     assert state["errors"] == []
+
+
+def test_load_state_uses_mt5_account_when_agent_ledger_has_no_risk_state(tmp_path: Path) -> None:
+    path = tmp_path / "account_only.sqlite"
+    started = _populate_ledger(path, finished=False, mode="demo_live")
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute(
+            "UPDATE strategy_runs SET summary_json = ?",
+            (json.dumps({"mode": "agent", "scope_id": "gold.v1", "equity": 996.58}),),
+        )
+        connection.execute(
+            "UPDATE snapshots SET market_json = ?",
+            (
+                json.dumps(
+                    {
+                        "mode": "agent",
+                        "account": {
+                            "login": 106806652,
+                            "trade_mode": 0,
+                            "balance": 996.58,
+                            "equity": 997.10,
+                            "profit": 0.52,
+                        },
+                        "terminal": {"connected": True},
+                    }
+                ),
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    state = load_state(
+        path,
+        max_rows=5,
+        now=started + timedelta(seconds=5),
+        stale_after_seconds=60,
+    )
+    assert state["account_balance"] == 996.58
+    assert state["account_equity"] == 997.10
+    assert state["equity"] == 997.10
+    assert state["initial_equity"] == 996.58
+    assert state["daily_pnl"] == 0.52
+    assert state["current_drawdown_pct"] == 0.0
 
 
 def test_load_state_reads_newest_chart_bars(tmp_path: Path) -> None:
@@ -411,9 +464,10 @@ def test_load_state_marks_completed_paper_run_not_stale(tmp_path: Path) -> None:
     assert state["is_finished"] is True
     assert state["stale"] is False
     assert state["final_equity"] == 1002.55
-    page = render_page(state, refresh_seconds=2)
+    page = render_live_trading_page(state, refresh_seconds=2)
     assert "Paper Replay" in page
     assert "GOLD BOT" in page
+    assert "GOLD BOT" in render_page(state, refresh_seconds=2)
 
 
 def test_read_only_state_does_not_change_ledger_bytes(tmp_path: Path) -> None:
@@ -455,16 +509,18 @@ def test_render_page_is_agentic_and_has_agent_markup(tmp_path: Path) -> None:
     started = _populate_ledger(path, finished=False, mode="demo_live")
     state = load_state(path, now=started + timedelta(seconds=1))
     page = render_page(state, refresh_seconds=2)
+    live = render_live_trading_page(state, refresh_seconds=2)
+    setup = render_setup_page(state, refresh_seconds=2)
     assert "GOLD BOT" in page
-    assert "Agent Terminal" in page
-    assert "XAUUSD" in page
+    assert "Agent Terminal" in live
+    assert "XAUUSD" in live
     assert 'id="startAgentBtn"' in page
     assert 'id="stopAgentBtn"' in page
-    assert 'id="priceChart"' in page
-    assert 'id="terminal"' in page
-    assert 'id="acceptBtn"' in page
+    assert 'id="priceChart"' in live
+    assert 'id="terminal"' in live
+    assert 'id="acceptBtn"' in live
     assert "<script" in page.lower()
-    assert 'Accept &amp; Execute' in page
+    assert 'Accept &amp; Execute' in live
     # feedback moved to its own page
     assert 'id="feedbackSection"' not in page
     assert 'href="/feedback"' in page
@@ -473,12 +529,13 @@ def test_render_page_is_agentic_and_has_agent_markup(tmp_path: Path) -> None:
     assert 'id="autoExecuteToggle" checked' in page
     assert 'AUTO EXECUTE' in page
     assert '{auto_execute: autoExecute}' in page
-    # account/login details are editable and persisted
-    assert 'id="accountPanel"' in page
-    assert 'id="expectedLoginInput"' in page
-    assert 'id="brokerOffsetInput"' in page
-    assert 'id="accountSaveBtn"' in page
-    assert 'Account &amp; Login' in page
+    # account/login details are editable and persisted on the Setup page
+    assert 'id="accountPanel"' not in page
+    assert 'id="accountPanel"' in setup
+    assert 'id="expectedLoginInput"' in setup
+    assert 'id="brokerOffsetInput"' in setup
+    assert 'id="accountSaveBtn"' in setup
+    assert 'Account &amp; Login' in setup
 
 
 def test_agent_command_auto_execute_defaults_on_and_can_be_disabled() -> None:
@@ -525,7 +582,7 @@ def test_latest_decisions_are_bounded_and_scrollable() -> None:
 
 
 def test_candlestick_refresh_button_reports_freshness() -> None:
-    page = render_page({}, refresh_seconds=0)
+    page = render_live_trading_page({}, refresh_seconds=0)
     assert 'id="refreshChartBtn"' in page
     assert 'id="chartRefreshNote"' in page
     assert "byId('refreshChartBtn').addEventListener('click'" in page
@@ -537,8 +594,8 @@ def test_candlestick_refresh_button_reports_freshness() -> None:
 
 
 def test_position_aggregate_sits_below_positions() -> None:
-    page = render_page({}, refresh_seconds=0)
-    assert page.index('id="recentPositions"') < page.index("Positions · aggregate")
+    page = render_live_trading_page({}, refresh_seconds=0)
+    assert page.index('id="recentPositions"') < page.index('id="positionAggregate"')
 
 
 def test_feedback_page_renders_form_and_list() -> None:
@@ -833,6 +890,72 @@ def test_shutdown_endpoint_stops_server(tmp_path: Path) -> None:
             assert body["shutdown"] is True
         thread.join(timeout=5)
         assert not thread.is_alive()
+    finally:
+        try:
+            server.shutdown()
+        except Exception:  # noqa: BLE001 - server may already be stopped
+            pass
+        server.server_close()
+
+
+def test_restart_argv_reuses_same_host_port_ledger_and_profile(tmp_path: Path) -> None:
+    from goldbot import live_dashboard as ld
+
+    path = tmp_path / "restart-argv.sqlite"
+    server = make_server(
+        ledger_path=path,
+        host="127.0.0.1",
+        port=0,
+        max_rows=5,
+        profile="config/profiles/micro_100.yaml",
+        refresh_seconds=3.0,
+    )
+    try:
+        argv = ld._restart_argv(server)
+        assert argv[1:4] == ["-m", "goldbot.cli", "dashboard-live"]
+        assert argv[argv.index("--ledger") + 1] == str(path.resolve())
+        assert argv[argv.index("--host") + 1] == "127.0.0.1"
+        assert argv[argv.index("--port") + 1] == str(server.server_address[1])
+        assert argv[argv.index("--profile") + 1].endswith("config\\profiles\\micro_100.yaml") or argv[argv.index("--profile") + 1].endswith("config/profiles/micro_100.yaml")
+        assert argv[argv.index("--refresh-seconds") + 1] == "3.0"
+        assert argv[argv.index("--max-rows") + 1] == "5"
+        assert "--open" not in argv
+    finally:
+        server.server_close()
+
+
+def test_restart_endpoint_requires_confirm_and_spawns_replacement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from goldbot import live_dashboard as ld
+
+    path = tmp_path / "restart.sqlite"
+    _populate_ledger(path, finished=False, mode="demo_live")
+    server = make_server(ledger_path=path, host="127.0.0.1", port=0, max_rows=5)
+    spawned: list[object] = []
+    monkeypatch.setattr(ld, "_spawn_restart_process", lambda srv: spawned.append(srv) or object())
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        bad = json.dumps({"confirm": "restart"}).encode("utf-8")
+        req = urllib.request.Request(base + "/api/server/restart", data=bad, headers={"Content-Type": "application/json"}, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            urllib.request.urlopen(req, timeout=3)
+        assert exc_info.value.code == 400
+
+        good = json.dumps({"confirm": "RESTART SERVER"}).encode("utf-8")
+        req = urllib.request.Request(base + "/api/server/restart", data=good, headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=3) as response:
+            body = json.loads(response.read().decode("utf-8"))
+            assert response.status == 200
+            assert body["v"] == 1
+            assert body["ok"] is True
+            assert body["restarting"] is True
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+        deadline = time.time() + 3.0
+        while not spawned and time.time() < deadline:
+            time.sleep(0.05)
+        assert spawned == [server]
     finally:
         try:
             server.shutdown()
