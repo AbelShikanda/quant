@@ -1,2 +1,5 @@
 @echo off
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0open_dashboard.ps1"
+pushd "%~dp0"
+start "" "%~dp0.venv\Scripts\pythonw.exe" -m goldbot.launcher %*
+popd
+exit /b 0
