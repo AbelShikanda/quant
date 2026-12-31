@@ -532,7 +532,9 @@ strategy:
     zscore_clip: 1.0
     stale_after_days:
       real_yield_10y: 5
-      broad_usd: 5
+      # H.10 is a weekly release. 10 days covers a normal 7-day cycle plus a
+      # short holiday lag; age is measured from the confirmed release date.
+      broad_usd: 10
       gold_etf_flows: 5
       cot_managed_money: 14
       central_bank_gold: 90

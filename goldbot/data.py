@@ -23,6 +23,7 @@ import math
 import sqlite3
 import zipfile
 from collections import defaultdict
+from dataclasses import replace
 from collections.abc import Iterable, Sequence
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
@@ -1109,6 +1110,81 @@ def _alfred_is_historical_basis(text: str, series_id: str) -> bool:
     return any(name in fields for name in _ALFRED_KNOWLEDGE_COLUMNS)
 
 
+def _latest_snapshot_release(
+    text: str,
+    *,
+    series_id: str,
+) -> tuple[date, date] | None:
+    """Return ``(latest observation date, vintage date)`` for an ALFRED snapshot.
+
+    A bare ``observation_date,SERIES_<vintage>`` file is still useful as
+    release metadata: the newest observation in it was first knowable on that
+    vintage's release date.  It is not a complete point-in-time history, so
+    callers must only use it to time the matching newest FRED observation.
+    """
+    try:
+        observations = load_fred_csv(
+            text,
+            series_id=series_id,
+            source_id="alfred_snapshot_metadata",
+        )
+    except (DataError, ValueError):
+        return None
+    if not observations:
+        return None
+    latest = max(
+        observations,
+        key=lambda item: (item.observation_date or date.min, item.knowledge_time_utc),
+    )
+    if latest.observation_date is None or not latest.vintage:
+        return None
+    try:
+        vintage_date = date.fromisoformat(latest.vintage)
+    except ValueError:
+        return None
+    return latest.observation_date, vintage_date
+
+
+def _apply_latest_release_time(
+    observations: list[MacroObservation],
+    release: tuple[date, date] | None,
+) -> list[MacroObservation]:
+    """Stamp the newest FRED observation with the matching ALFRED release date.
+
+    Only the newest point is changed.  Assigning one vintage date to the whole
+    series would hide all older history before that release.  The release
+    metadata is date-only, so knowledge is held until the first instant after
+    that UTC date to avoid intraday lookahead.
+    """
+    if not observations or release is None:
+        return observations
+    snapshot_observation_date, vintage_date = release
+    latest_index = max(
+        range(len(observations)),
+        key=lambda index: (
+            observations[index].observation_date or date.min,
+            observations[index].knowledge_time_utc,
+        ),
+    )
+    latest = observations[latest_index]
+    if latest.observation_date != snapshot_observation_date:
+        return observations
+    released_at = datetime.combine(
+        vintage_date + timedelta(days=1),
+        time(0, 0),
+        tzinfo=timezone.utc,
+    )
+    if released_at <= latest.knowledge_time_utc:
+        return observations
+    updated = list(observations)
+    updated[latest_index] = replace(
+        latest,
+        knowledge_time_utc=released_at,
+        vintage=vintage_date.isoformat(),
+    )
+    return updated
+
+
 def load_macro_directory(path: str | Path) -> PointInTimeStore:
     """Load a small local macro directory.
 
@@ -1119,8 +1195,10 @@ def load_macro_directory(path: str | Path) -> PointInTimeStore:
     carries a ``realtime_start``-style knowledge column) takes precedence over
     the latest-revision FRED file, so a backtest cannot use a later revision.
     A bare two-column ALFRED *snapshot* does not carry per-observation
-    knowledge and would hide the whole history, so it is ignored in favour of
-    the FRED series whenever FRED is present.  When both COT files exist, the
+    knowledge and would hide the whole history, so it is not used as the
+    series whenever FRED is present.  Its vintage date is still used to stamp
+    the matching newest FRED observation with the true release date.  When
+    both COT files exist, the
     one with the newest observation wins, so refreshing only the ZIP cannot
     leave a stale CSV in force.  Missing files are simply absent; the
     fundamental engine reports them as missing/stale rather than filling them
@@ -1153,14 +1231,20 @@ def load_macro_directory(path: str | Path) -> PointInTimeStore:
             # per-observation knowledge time (observation + release lag), so it
             # stays visible across historical as-of dates.  Prefer it over a
             # bare ALFRED snapshot, which would collapse all knowledge to the
-            # download date and hide the series before that date.
-            store.add_many(
-                load_fred_csv(
-                    fred_path.read_text(encoding="utf-8"),
-                    series_id=series_id,
-                    source_id=fred_source,
-                )
+            # download date and hide the series before that date.  The bare
+            # snapshot still supplies the newest release date, which is more
+            # accurate than the observation+1 default for weekly series.
+            fred_observations = load_fred_csv(
+                fred_path.read_text(encoding="utf-8"),
+                series_id=series_id,
+                source_id=fred_source,
             )
+            release = (
+                _latest_snapshot_release(alfred_text, series_id=series_id)
+                if alfred_text is not None
+                else None
+            )
+            store.add_many(_apply_latest_release_time(fred_observations, release))
         elif alfred_text is not None:
             # No FRED series on disk: fall back to the ALFRED snapshot.  It is
             # latest-only, so it only works for as-of dates at or after its

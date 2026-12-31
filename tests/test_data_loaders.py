@@ -59,22 +59,29 @@ def test_macro_directory_prefers_alfred_vintage(tmp_path) -> None:
     assert series[0].value == 2.10
 
 
-def test_macro_directory_ignores_bare_alfred_snapshot(tmp_path) -> None:
-    # A bare two-column ALFRED download stamps every row with the download
-    # date, hiding the whole history.  The loader must keep the FRED
-    # per-observation basis instead of the snapshot.
+def test_macro_directory_keeps_history_and_stamps_newest_release(tmp_path) -> None:
+    # A bare two-column ALFRED download must not stamp every row with the
+    # download date, because that would hide the whole history before it.
+    # It only provides release timing for the matching newest FRED point.
     (tmp_path / "DFII10.csv").write_text(
         "observation_date,DFII10\n2026-01-02,2.10\n2026-01-05,2.15\n",
         encoding="utf-8",
     )
     (tmp_path / "ALFRED_DFII10.csv").write_text(
-        "observation_date,DFII10_20261208\n2026-01-02,2.10\n2026-01-05,2.15\n",
+        "observation_date,DFII10_20260106\n2026-01-02,2.10\n2026-01-05,2.15\n",
         encoding="utf-8",
     )
     store = load_macro_directory(tmp_path)
-    series = store.series("DFII10", datetime(2026, 1, 10, tzinfo=timezone.utc))
-    assert [item.value for item in series] == [2.10, 2.15]
-    assert all(item.source_id == "fred_dfii10" for item in series)
+    before_release = store.series(
+        "DFII10", datetime(2026, 1, 6, 12, 0, tzinfo=timezone.utc)
+    )
+    assert [item.value for item in before_release] == [2.10]
+    after_release = store.series(
+        "DFII10", datetime(2026, 1, 7, 0, 0, tzinfo=timezone.utc)
+    )
+    assert [item.value for item in after_release] == [2.10, 2.15]
+    assert after_release[-1].vintage == "2026-01-06"
+    assert all(item.source_id == "fred_dfii10" for item in after_release)
 
 
 def test_treasury_real_yield_csv() -> None:

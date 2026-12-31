@@ -1,7 +1,7 @@
 {
   "artifact_version": 1,
   "scope_id": "gold.v1",
-  "manifest_hash": "d531a2492322e8aba241246ea8c5b883144075d31cfb3d34f99c0039d6d1eec8",
+  "manifest_hash": "07f4299a237e92b7e84acfef04f7678f4352407aecd487002791ef9cef933bca",
   "status": "not_fitted",
   "fit_window": null,
   "metrics": {},

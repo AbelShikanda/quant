@@ -166,6 +166,51 @@ def test_alfred_suffix_is_the_knowledge_time_and_blocks_lookahead() -> None:
     assert store.latest("DTWEXBGS", datetime(2026, 12, 4, tzinfo=timezone.utc)) is not None
 
 
+def test_bare_alfred_snapshot_stamps_only_newest_fred_release(tmp_path) -> None:
+    fred_rows = [
+        "observation_date,DTWEXBGS",
+        "2026-12-18,125.8799",
+        "2026-12-21,125.6953",
+        "2026-12-22,125.6654",
+        "2026-12-23,125.7082",
+        "2026-12-24,125.3748",
+    ]
+    snapshot_rows = [
+        "observation_date,DTWEXBGS_20261228",
+        "2026-12-18,125.8799",
+        "2026-12-21,125.6953",
+        "2026-12-22,125.6654",
+        "2026-12-23,125.7082",
+        "2026-12-24,125.3748",
+    ]
+    (tmp_path / "DTWEXBGS.csv").write_text("\n".join(fred_rows) + "\n", encoding="utf-8")
+    (tmp_path / "ALFRED_DTWEXBGS.csv").write_text(
+        "\n".join(snapshot_rows) + "\n", encoding="utf-8"
+    )
+
+    store = load_macro_directory(tmp_path)
+    series = store.series("DTWEXBGS")
+    assert len(series) == 5
+    assert series[0].knowledge_time_utc == datetime(2026, 12, 19, tzinfo=timezone.utc)
+    assert series[-2].knowledge_time_utc == datetime(2026, 12, 24, tzinfo=timezone.utc)
+    latest = series[-1]
+    assert latest.observation_date == date(2026, 12, 24)
+    # The vintage date is date-only; hold knowledge until the next UTC midnight
+    # so a same-day replay cannot see a value before its actual publication.
+    assert latest.knowledge_time_utc == datetime(2026, 12, 29, tzinfo=timezone.utc)
+    assert latest.vintage == "2026-12-28"
+    before_release = store.latest(
+        "DTWEXBGS", datetime(2026, 12, 28, 23, 0, tzinfo=timezone.utc)
+    )
+    assert before_release is not None
+    assert before_release.observation_date == date(2026, 12, 23)
+    after_release = store.latest(
+        "DTWEXBGS", datetime(2026, 12, 29, 0, 0, tzinfo=timezone.utc)
+    )
+    assert after_release is not None
+    assert after_release.observation_date == date(2026, 12, 24)
+
+
 def test_cot_precedence_uses_newest_then_longest_history(tmp_path) -> None:
     header = (
         "Market and Exchange Names,As of Date in Form YYYY-MM-DD,"
