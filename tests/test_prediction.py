@@ -284,6 +284,42 @@ def test_prediction_worker_heartbeats_and_generates_once(tmp_path: Path) -> None
     assert len(rows) == 2  # two horizons for one snapshot, generated once
 
 
+def test_prediction_worker_resolves_expired_outcomes_automatically(tmp_path: Path) -> None:
+    snap_store, payload, now = _fresh_snapshot(tmp_path)
+    pred_store = tmp_path / "predictions.sqlite"
+    generated = pred_service.generate_predictions(payload, store_path=pred_store, now=now)
+    assert generated["status"] == "ok"
+    expiry = datetime.fromisoformat(generated["predictions"][0]["expires_at_utc"])
+    reference = float(generated["predictions"][0]["reference_price"])
+
+    prices = tmp_path / "prices.sqlite"
+    connection = sqlite3.connect(prices)
+    connection.execute(
+        "CREATE TABLE chart_bars (timeframe TEXT, bar_time_utc TEXT, close_price REAL)"
+    )
+    connection.execute(
+        "INSERT INTO chart_bars VALUES ('M15', ?, ?)",
+        (expiry.isoformat(), reference + 5.0),
+    )
+    connection.commit()
+    connection.close()
+
+    code = pred_service.run_worker(
+        snapshot_store=snap_store,
+        prediction_store=pred_store,
+        ledger_path=prices,
+        interval_seconds=1.0,
+        max_iterations=1,
+        now_fn=lambda: expiry + timedelta(seconds=5),
+    )
+    assert code == 0
+    rows = fetch_history(pred_store, limit=10)
+    resolved = [row for row in rows if row["outcome"] in {"HIT", "MISS"}]
+    assert len(resolved) == 1
+    assert resolved[0]["scored_at_utc"] is not None
+    assert resolved[0]["realized_price"] == pytest.approx(reference + 5.0)
+
+
 def test_prediction_http_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _snap_store, payload, now = _fresh_snapshot(tmp_path)
     store = tmp_path / "predictions.sqlite"

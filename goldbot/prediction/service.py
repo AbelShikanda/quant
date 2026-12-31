@@ -443,6 +443,7 @@ def run_worker(
     *,
     snapshot_store: str | Path | None = None,
     prediction_store: str | Path | None = None,
+    ledger_path: str | Path | None = None,
     runtime_dir: str | Path | None = None,
     interval_seconds: float = 15.0,
     max_iterations: int = 0,
@@ -453,6 +454,7 @@ def run_worker(
     interval = max(1.0, float(interval_seconds))
     started = clock()
     iterations = 0
+    price_lookup = default_price_lookup(ledger_path)
     while True:
         moment = clock()
         try:
@@ -477,6 +479,17 @@ def run_worker(
             elif latest.get("status") == "ok" and latest.get("freshness") == "STALE":
                 status_label = "STALE"
                 detail["reason"] = "feature snapshot is stale"
+            # Resolve outcomes on every tick, independent of whether a new
+            # snapshot arrived. Expired forecasts must eventually leave PENDING.
+            scored = score_predictions(
+                prediction_store,
+                price_lookup=price_lookup,
+                now=moment,
+            )
+            detail["scored"] = scored.get("scored")
+            detail["unresolved_pending"] = scored.get("unresolved_pending")
+            if status_label == "IDLE" and scored.get("scored"):
+                status_label = "OK"
             _services.write_service_health(
                 "prediction",
                 status=status_label,

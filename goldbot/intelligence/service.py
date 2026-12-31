@@ -29,6 +29,9 @@ from .store import (
 
 PROMPT_VERSION = "macro.v1"
 EXECUTION_MINUTES = 15
+# Two execution bars fit the default 50-request/day budget (48 assessments)
+# while leaving the advisory continuously current when the worker refreshes it.
+ASSESSMENT_TTL_BARS = 2
 _ALLOWED_DIRECTIONS = {"bullish", "bearish", "neutral", "uncertain"}
 
 SYSTEM_PROMPT = (
@@ -50,13 +53,21 @@ def _utc_now(now: datetime | None = None) -> datetime:
     return moment.astimezone(timezone.utc)
 
 
-def compute_expiry(created_at: datetime, *, execution_minutes: int = EXECUTION_MINUTES) -> datetime:
-    """Expiry at the next execution-bar boundary strictly after creation."""
+def compute_expiry(
+    created_at: datetime,
+    *,
+    execution_minutes: int = EXECUTION_MINUTES,
+    ttl_bars: int = ASSESSMENT_TTL_BARS,
+) -> datetime:
+    """Expiry at the first execution-bar boundary after the TTL elapses."""
     moment = _utc_now(created_at)
     minutes = max(1, int(execution_minutes))
+    bars = max(1, int(ttl_bars))
     truncated = moment.replace(second=0, microsecond=0)
     step = (truncated.hour * 60 + truncated.minute) // minutes
-    next_boundary = truncated.replace(hour=0, minute=0) + timedelta(minutes=(step + 1) * minutes)
+    next_boundary = truncated.replace(hour=0, minute=0) + timedelta(
+        minutes=(step + bars) * minutes
+    )
     return next_boundary
 
 
@@ -359,9 +370,15 @@ def run_worker(
                 status_label = "NOT_CONFIGURED"
                 detail["reason"] = "no model provider configured"
             elif latest.get("status") == "ok" and latest.get("freshness") == "FRESH" and snapshot:
-                snapshot_id = str(snapshot.get("snapshot_id"))
-                existing = fetch_for_snapshot(intelligence_store, snapshot_id, status="OK")
-                if existing is None:
+                current = latest_api_payload(intelligence_store, now=moment)
+                if current.get("freshness") == "FRESH":
+                    status_label = "OK" if current.get("status") == "ok" else "DEGRADED"
+                    detail["active_assessment"] = (
+                        (current.get("assessment") or {}).get("assessment_id")
+                    )
+                    if current.get("reason"):
+                        detail["reason"] = current.get("reason")
+                else:
                     assessment = generate_assessment(
                         latest,
                         store_path=intelligence_store,
@@ -370,9 +387,8 @@ def run_worker(
                     )
                     detail["assessment_status"] = assessment.get("status")
                     status_label = "OK" if assessment.get("status") == "OK" else "DEGRADED"
-                else:
-                    status_label = "OK"
-                    detail["already_assessed"] = snapshot_id
+                    if assessment.get("reason"):
+                        detail["reason"] = assessment.get("reason")
             elif latest.get("status") == "ok" and latest.get("freshness") == "STALE":
                 status_label = "STALE"
                 detail["reason"] = "feature snapshot is stale"

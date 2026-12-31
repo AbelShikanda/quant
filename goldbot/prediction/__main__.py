@@ -29,6 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     worker = sub.add_parser("worker", help="continuous prediction worker with health heartbeat")
     worker.add_argument("--snapshot-store", default=None)
     worker.add_argument("--store", default=None)
+    worker.add_argument("--ledger", default=None)
     worker.add_argument("--runtime-dir", default=None)
     worker.add_argument("--interval-seconds", type=float, default=15.0)
     worker.add_argument("--max-iterations", type=int, default=0)
@@ -57,6 +58,7 @@ def main(argv: list[str] | None = None) -> int:
     return run_worker(
         snapshot_store=args.snapshot_store,
         prediction_store=args.store,
+        ledger_path=args.ledger,
         runtime_dir=args.runtime_dir,
         interval_seconds=args.interval_seconds,
         max_iterations=args.max_iterations,

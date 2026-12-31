@@ -63,7 +63,7 @@ def test_ok_assessment_is_validated_stored_and_drops_execution_fields(tmp_path: 
     )
     assert assessment["status"] == "OK"
     assert assessment["summary"].startswith("Real yields")
-    assert assessment["expires_at_utc"] == "2026-12-15T13:45:00+00:00"
+    assert assessment["expires_at_utc"] == "2026-12-15T14:00:00+00:00"
     assert assessment["intelligence_schema"] == intel_service.INTELLIGENCE_SCHEMA
     assert assessment["prompt_version"] == "macro.v1"
     assert len(assessment["factors"]) == 1
@@ -80,7 +80,7 @@ def test_ok_assessment_is_validated_stored_and_drops_execution_fields(tmp_path: 
     assert latest["assessment"]["assessment_id"] == assessment["assessment_id"]
 
     # Expired assessments are never served as current.
-    expired = intel_service.latest_api_payload(store, now=now + timedelta(minutes=20))
+    expired = intel_service.latest_api_payload(store, now=now + timedelta(minutes=35))
     assert expired["status"] == "stale"
     assert expired["freshness"] == "STALE"
     assert "expired" in expired["reason"]
